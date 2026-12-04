@@ -1,0 +1,26 @@
+---
+import { getCollection, render } from 'astro:content';
+import DocsLayout from '../../layouts/DocsLayout.astro';
+import { modules } from '../../data/navigation';
+
+const docs = (await getCollection('docs')).sort((a, b) => {
+  const ma = modules.findIndex((m) => m.id === a.data.module);
+  const mb = modules.findIndex((m) => m.id === b.data.module);
+  return ma !== mb ? ma - mb : a.data.order - b.data.order;
+});
+const doc = docs[0];
+const { Content, headings } = await render(doc);
+---
+
+<DocsLayout
+  docId={doc.id}
+  title={doc.data.title}
+  description={doc.data.description}
+  moduleId={doc.data.module}
+  badge={doc.data.badge}
+  tags={doc.data.tags}
+  updated={doc.data.updated}
+  headings={headings}
+>
+  <Content />
+</DocsLayout>

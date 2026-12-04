@@ -1,0 +1,35 @@
+---
+import { getCollection, render } from 'astro:content';
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+import { modules } from '../../../data/navigation';
+
+export async function getStaticPaths() {
+  const docs = await getCollection('docs');
+  return modules.map((m) => {
+    const first =
+      docs
+        .filter((d) => d.data.module === m.id)
+        .sort((a, b) => a.data.order - b.data.order)[0] ?? docs[0];
+    return {
+      params: { module: m.id },
+      props: { doc: first },
+    };
+  });
+}
+
+const { doc } = Astro.props;
+const { Content, headings } = await render(doc);
+---
+
+<DocsLayout
+  docId={doc.id}
+  title={doc.data.title}
+  description={doc.data.description}
+  moduleId={doc.data.module}
+  badge={doc.data.badge}
+  tags={doc.data.tags}
+  updated={doc.data.updated}
+  headings={headings}
+>
+  <Content />
+</DocsLayout>

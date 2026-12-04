@@ -1,0 +1,84 @@
+---
+title: 分层学习路径与 AI 编码协作守则
+description: 按依赖关系组织 Electron 桌面开发的知识栈，并建立 AI 辅助编码时代的边界意识与 Code Review 检查清单。
+module: start
+order: 1
+badge: 路线
+tags: [学习路径, AI Coding, Code Review, 工程规范]
+---
+import { withBase } from '../../../utils/url';
+
+
+Electron 桌面应用由**宿主运行时（Node.js / Chromium）、跨进程通信协议、渲染层 UI、系统原生能力与构建交付链**共同组成。按依赖顺序逐层打通，能在阅读陌生仓库时迅速定位问题归属。
+
+## 一、四层知识栈与依赖顺序
+
+| 层级 | 核心内容 | 掌握标志 |
+|---|---|---|
+| **1. 语言与运行时** | ESM 模块、结构化类型、可辨识联合、事件循环、`Promise` 与 `AbortController` | 能读懂复杂泛型签名，能判断一段异步代码的执行顺序与取消边界 |
+| **2. 进程与通信** | Main / Preload / Renderer 隔离、Structured Clone、`ipcMain.handle` / `contextBridge`、发送方校验 | 新增一个跨进程功能时，能一次性写全契约、桥接、主进程校验与渲染层调用 |
+| **3. 渲染与状态** | 声明式组件、`ref` / `computed`、Composable 抽离、单调版本号防竞态 | 处理搜索、流式响应、窗口切换时，UI 不会被慢回包覆盖或残留旧状态 |
+| **4. 交付与系统** | `app.asar`、签名公证、Fuses、`worker_threads`、原生扩展、E2E 测试 | 能独立打包出可安装的产物，并定位白屏、原生崩溃与自动更新失败 |
+
+**推荐推进顺序**：
+
+1. 先读 <a href={withBase('/docs/start/repo-tour/')}>现代工程目录拓扑与工作流</a>，跑通最小三进程模板。
+2. 补齐 <a href={withBase('/docs/typescript/js-ts-basics/')}>JS/TS 运行机制与高频语法</a> 与 <a href={withBase('/docs/typescript/async-and-zod/')}>单线程异步模型</a>。
+3. 精读 <a href={withBase('/docs/electron/process-model/')}>三进程隔离与多视图体系</a> 和 <a href={withBase('/docs/electron/ipc-bridge/')}>类型安全 IPC 契约模板</a>。
+4. 在 <a href={withBase('/docs/electron/renderer-vue/')}>渲染层状态流</a> 中实现带竞态守卫的真实交互。
+5. 用 <a href={withBase('/docs/electron/security/')}>安全基线与 Fuses 加固</a> 和 <a href={withBase('/docs/engineering/build-release/')}>工程化交付</a> 完成上线闭环。
+
+---
+
+## 二、AI 辅助编码的边界意识
+
+AI 擅长生成单文件样板与局部算法，跨进程生命周期、安全默认值与系统资源回收需要由开发者明确约束。
+
+### 1. 把上下文与契约交给 AI
+
+在提示词中显式提供**目标进程、文件路径、现有类型契约与禁止项**：
+
+```text
+目标：新增“导出用户配置到本地文件”功能。
+约束：
+- 契约定义在 src/shared/ipc-contract.ts，请求与返回值均用 Zod schema 校验。
+- Preload 只通过 contextBridge 暴露白名单方法，禁止暴露 ipcRenderer。
+- 主进程在 handler 内校验 event.senderFrame.url 属于本地应用源。
+- 文件写入必须支持 AbortSignal 取消，渲染层组件卸载时触发取消。
+请先列出改动文件清单与类型签名，等待确认后再写实现。
+```
+
+### 2. 重点人工复核的高风险区
+
+AI 生成的代码在以下位置容易出现隐蔽缺陷，Review 时逐条核对：
+
+- **权限边界**：渲染层能否任意指定文件路径、URL 或 Shell 命令？主进程是否校验了调用来源？
+- **订阅泄漏**：`ipcRenderer.on` 是否返回了清理函数并在组件 `onUnmounted` 中调用？
+- **异步竞态**：连续触发请求时，旧请求的结果是否可能覆盖新状态？
+- **事件循环阻塞**：主进程是否出现了 `execSync`、`readFileSync`（大文件）或 CPU 密集计算？
+- **资源回收**：`WebContentsView`、`Worker`、子进程、文件描述符在窗口关闭时是否全部释放？
+
+---
+
+## 三、Code Review 检查清单
+
+提交代码前，对照以下清单自检：
+
+- [ ] **单向依赖**：`shared/` 只含纯类型与纯函数；`main/` 引用 Node/Electron API；`renderer/` 只调用 `window.api`；`preload/` 只做白名单转发。
+- [ ] **类型贯通**：IPC 通道名、入参、返回值在 `shared/ipc-contract.ts` 单点定义，无硬编码字符串散落各处。
+- [ ] **输入校验**：所有来自 IPC、网络响应、本地文件的动态数据均经过 Zod 或类型守卫收窄。
+- [ ] **安全配置**：`contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`；外部链接统一拦截并交给系统浏览器。
+- [ ] **测试覆盖**：纯逻辑有 Vitest 单测；跨进程链路有 Playwright Electron E2E 测试。
+
+---
+
+## 四、仓库阅读路径
+
+面对一个陌生 Electron 仓库，按以下路径快速建立认知：
+
+1. **`package.json`**：确认包管理器、Electron 版本、`dev` / `build` 脚本入口。
+2. **`electron.vite.config.ts`**：确认 `main` / `preload` / `renderer` 的入口文件与构建别名（如 `@shared`）。
+3. **`src/main/index.ts`**：阅读应用生命周期（`app.whenReady`）、窗口创建参数与 `webPreferences`。
+4. **`src/preload/index.ts`**：阅读暴露给渲染层的 API 面，理解功能边界。
+5. **`src/shared/`**：阅读 IPC 契约与核心数据模型。
+6. **`src/renderer/src/App.vue`**：顺着 UI 事件找到一次完整的用户交互链路。

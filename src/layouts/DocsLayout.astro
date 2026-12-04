@@ -1,0 +1,198 @@
+---
+import BaseLayout from './BaseLayout.astro';
+import { getCollection } from 'astro:content';
+import { modules, getModule } from '../data/navigation';
+import { withBase, stripBase } from '../utils/url';
+
+interface Props {
+  docId?: string;
+  title: string;
+  description: string;
+  moduleId: string;
+  badge?: string;
+  tags?: string[];
+  updated?: string;
+  headings: { depth: number; slug: string; text: string }[];
+}
+
+const { docId, title, description, moduleId, badge, tags = [], updated, headings } = Astro.props;
+const currentModule = getModule(moduleId);
+const pathname = stripBase(Astro.url.pathname).replace(/\/$/, '');
+
+const allDocs = (await getCollection('docs')).sort((a, b) => {
+  const ma = modules.findIndex((m) => m.id === a.data.module);
+  const mb = modules.findIndex((m) => m.id === b.data.module);
+  return ma !== mb ? ma - mb : a.data.order - b.data.order;
+});
+
+const grouped = modules.map((m) => ({
+  meta: m,
+  items: allDocs.filter((d) => d.data.module === m.id),
+}));
+
+const activeDocId = docId ?? allDocs.find((d) => `/docs/${d.id}` === pathname)?.id ?? '';
+const currentIndex = allDocs.findIndex((d) => d.id === activeDocId);
+const prevDoc = currentIndex > 0 ? allDocs[currentIndex - 1] : null;
+const nextDoc = currentIndex >= 0 && currentIndex < allDocs.length - 1 ? allDocs[currentIndex + 1] : null;
+
+const tocHeadings = headings.filter((h) => h.depth === 2 || h.depth === 3);
+const docUrl = (id: string) => withBase(`/docs/${id}/`);
+---
+
+<BaseLayout title={`${title} - Electron Guide`} description={description}>
+  <div class="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8">
+    <div class="lg:grid lg:grid-cols-[250px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)_220px] gap-8">
+      <!-- Left Sidebar -->
+      <aside class="hidden lg:block pt-8 pb-16">
+        <div class="sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto pr-3 pb-8 space-y-6">
+          {grouped.map(({ meta, items }) => {
+            const isCurrentModule = meta.id === moduleId;
+            return (
+              <div>
+                <a href={items[0] ? docUrl(items[0].id) : '#'} class="flex items-center justify-between px-2 mb-2 group">
+                  <span class="flex items-center gap-2 text-[13px] font-semibold text-gray-800 dark:text-gray-200 group-hover:text-[#007aff] transition-colors">
+                    <span class="w-1.5 h-1.5 rounded-full shrink-0" style={`background:${meta.dot}`}></span>
+                    {meta.title}
+                  </span>
+                  <span class="text-[11px] text-gray-400 tabular-nums">{items.length}</span>
+                </a>
+                <ul class="space-y-0.5 border-l border-gray-200 dark:border-white/[0.07] ml-[5px] pl-2">
+                  {items.map((doc) => {
+                    const href = docUrl(doc.id);
+                    const active = doc.id === activeDocId;
+                    return (
+                      <li>
+                        <a
+                          href={href}
+                          class:list={[
+                            'relative block px-3 py-1.5 rounded-lg text-[13px] leading-snug transition-colors',
+                            active
+                              ? 'bg-gray-100 dark:bg-white/[0.07] text-gray-900 dark:text-white font-medium'
+                              : 'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-50 dark:hover:bg-white/[0.03]',
+                          ]}
+                        >
+                          {active && <span class="absolute -left-[9px] top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#007aff]"></span>}
+                          <span class="flex items-center gap-1.5">
+                            <span>{doc.data.title}</span>
+                            {doc.data.badge && (
+                              <span class="text-[10px] px-1 py-px rounded bg-[#007aff]/10 text-[#007aff] dark:text-[#409cff] shrink-0">
+                                {doc.data.badge}
+                              </span>
+                            )}
+                          </span>
+                        </a>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            );
+          })}
+        </div>
+      </aside>
+
+      <!-- Main Article -->
+      <article class="min-w-0 py-10 lg:py-12 max-w-3xl">
+        <div class="flex flex-wrap items-center gap-3 text-xs text-gray-500 dark:text-gray-400 mb-4">
+          <span class="px-2.5 py-1 rounded-md bg-gray-100 dark:bg-white/[0.06] text-gray-700 dark:text-gray-300 font-medium">
+            {currentModule.title}
+          </span>
+          {updated && <span>更新于 {updated}</span>}
+          <span class="ml-auto px-2 py-0.5 rounded-full border border-gray-200 dark:border-white/10 text-[11px]">
+            {currentModule.level}
+          </span>
+        </div>
+
+        <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-gray-900 dark:text-white mb-4 leading-tight">
+          {title}
+        </h1>
+        <p class="text-lg text-gray-600 dark:text-gray-400 leading-relaxed mb-5">
+          {description}
+        </p>
+
+        {tags.length > 0 && (
+          <div class="flex flex-wrap gap-2 pb-6 mb-8 border-b border-gray-200 dark:border-white/[0.08]">
+            {tags.map((tag) => (
+              <span class="px-2.5 py-1 rounded-lg border border-gray-200 dark:border-white/10 text-xs text-gray-500 dark:text-gray-400">
+                {tag}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div class="doc-prose">
+          <slot />
+        </div>
+
+        <!-- Prev / Next -->
+        <div class="mt-14 pt-8 border-t border-gray-200 dark:border-white/[0.08] grid sm:grid-cols-2 gap-4">
+          {prevDoc ? (
+            <a href={docUrl(prevDoc.id)} class="group p-4 rounded-xl border border-gray-200 dark:border-white/[0.08] hover:border-[#007aff]/40 transition-colors">
+              <span class="text-xs text-gray-400 block mb-1">← 上一篇</span>
+              <span class="text-sm font-medium text-gray-800 dark:text-gray-200 group-hover:text-[#007aff]">{prevDoc.data.title}</span>
+            </a>
+          ) : <div />}
+          {nextDoc && (
+            <a href={docUrl(nextDoc.id)} class="group p-4 rounded-xl border border-gray-200 dark:border-white/[0.08] hover:border-[#007aff]/40 transition-colors sm:text-right">
+              <span class="text-xs text-gray-400 block mb-1">下一篇 →</span>
+              <span class="text-sm font-medium text-gray-800 dark:text-gray-200 group-hover:text-[#007aff]">{nextDoc.data.title}</span>
+            </a>
+          )}
+        </div>
+      </article>
+
+      <!-- Right TOC -->
+      {tocHeadings.length > 0 && (
+        <aside class="hidden xl:block pt-12 pb-16">
+          <div class="sticky top-24 max-h-[calc(100vh-7rem)] overflow-y-auto pl-4 border-l border-gray-200 dark:border-white/[0.07]">
+            <p class="text-[11px] font-semibold tracking-wider uppercase text-gray-800 dark:text-gray-200 mb-4">
+              On This Page
+            </p>
+            <nav id="toc-nav" class="space-y-1.5">
+              {tocHeadings.map((h) => (
+                <a
+                  href={`#${h.slug}`}
+                  data-toc-link={h.slug}
+                  class:list={[
+                    'block text-xs leading-relaxed transition-colors hover:text-gray-900 dark:hover:text-white',
+                    h.depth === 3 ? 'pl-3.5 text-gray-400 dark:text-gray-500' : 'text-gray-500 dark:text-gray-400',
+                  ]}
+                >
+                  {h.text}
+                </a>
+              ))}
+            </nav>
+          </div>
+        </aside>
+      )}
+    </div>
+  </div>
+
+  <script>
+    const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('[data-toc-link]'));
+    if (links.length > 0) {
+      const map = new Map<string, HTMLAnchorElement>();
+      links.forEach((l) => map.set(l.dataset.tocLink || '', l));
+      const setActive = (id: string) => {
+        links.forEach((l) => {
+          const active = l.dataset.tocLink === id;
+          l.classList.toggle('text-[#007aff]', active);
+          l.classList.toggle('dark:text-[#409cff]', active);
+          l.classList.toggle('font-medium', active);
+        });
+      };
+      const headings = links
+        .map((l) => document.getElementById(l.dataset.tocLink || ''))
+        .filter((el): el is HTMLElement => Boolean(el));
+      const onScroll = () => {
+        let current = headings[0]?.id || '';
+        for (const h of headings) {
+          if (h.getBoundingClientRect().top <= 110) current = h.id;
+        }
+        if (current && map.has(current)) setActive(current);
+      };
+      window.addEventListener('scroll', onScroll, { passive: true });
+      onScroll();
+    }
+  </script>
+</BaseLayout>

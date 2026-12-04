@@ -1,0 +1,349 @@
+---
+import '../styles/global.css';
+import { getCollection } from 'astro:content';
+import { modules } from '../data/navigation';
+import { withBase, stripBase } from '../utils/url';
+
+interface Props {
+  title?: string;
+  description?: string;
+}
+
+const {
+  title = 'Electron Guide - Electron 桌面应用实战教程',
+  description = 'Electron Guide：生产级 Electron 桌面应用实战教程，覆盖 JS/TS 核心、三进程隔离、类型安全 IPC、Vue 3 渲染层、安全基线与工程化交付。',
+} = Astro.props;
+
+const allDocs = await getCollection('docs');
+const pathname = stripBase(Astro.url.pathname);
+const firstDocOf = (id: string) => {
+  const doc = allDocs
+    .filter((d) => d.data.module === id)
+    .sort((a, b) => a.data.order - b.data.order)[0];
+  return withBase(doc ? `/docs/${doc.id}/` : '/');
+};
+const searchIndexUrl = withBase('/search-index.json');
+const isResourcesActive = pathname.startsWith('/docs/cheatsheet/resources');
+---
+
+<!doctype html>
+<html lang="zh-CN" class="scroll-smooth">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/svg+xml" href={withBase('/favicon.svg')} />
+    <meta name="theme-color" content="#007aff" />
+    <title>{title}</title>
+    <script is:inline>
+      if (
+        localStorage.getItem('color-theme') === 'dark' ||
+        (!('color-theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)
+      ) {
+        document.documentElement.classList.add('dark');
+      } else {
+        document.documentElement.classList.remove('dark');
+      }
+    </script>
+  </head>
+  <body class="bg-[#fafafa] dark:bg-[#0a0a0a] text-gray-900 dark:text-gray-100 min-h-screen flex flex-col font-sans transition-colors duration-300">
+    <a
+      href="#main-content"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[100] focus:px-4 focus:py-2 focus:bg-[#007aff] focus:text-white focus:rounded-lg focus:text-sm"
+    >
+      跳到主要内容
+    </a>
+
+    <header id="site-header" class="fixed top-0 left-0 right-0 z-50 bg-white/75 dark:bg-[#0a0a0a]/75 backdrop-blur-xl border-b border-gray-200/60 dark:border-white/[0.08] transition-all duration-300">
+      <div class="w-full">
+        <nav class="relative flex items-center justify-between h-16 max-w-[1400px] mx-auto px-6">
+          <a href={withBase('/')} class="text-xl font-bold cursor-pointer shrink-0 tracking-tight">
+            <span class="bg-gradient-to-r from-[#007aff] to-[#5ac8fa] bg-clip-text text-transparent">Electron</span><span class="text-gray-900 dark:text-white">Guide</span>
+          </a>
+
+          <div class="hidden lg:flex items-center">
+            <ul class="flex items-center gap-1">
+              {modules.slice(0, 4).map((m) => (
+                <li class="group">
+                  <a href={firstDocOf(m.id)} class:list={["nav-link relative text-sm font-medium transition-colors duration-200 py-1 cursor-pointer", pathname.includes(`/${m.id}/`) ? "text-gray-900 dark:text-white" : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"]}>
+                    <span class="relative px-3 py-1.5 rounded-lg group-hover:bg-gray-100/70 dark:group-hover:bg-white/[0.06] transition-colors duration-200">
+                      {m.shortTitle}
+                    </span>
+                    <span class:list={["absolute -bottom-[19px] left-0 right-0 h-[2px] bg-gradient-to-r from-[#007aff] to-[#5856D6] rounded-full transition-transform duration-300 origin-center", pathname.includes(`/${m.id}/`) ? "scale-x-100" : "scale-x-0 group-hover:scale-x-100"]}></span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+            <div class="w-px h-4 bg-gray-200 dark:bg-white/[0.08] mx-3"></div>
+            <ul class="flex items-center gap-1">
+              <li class="group">
+                <a href={firstDocOf('cheatsheet')} class:list={["nav-link relative text-sm font-medium transition-colors duration-200 py-1 cursor-pointer", pathname.includes('/cheatsheet/') && !isResourcesActive ? "text-gray-900 dark:text-white" : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"]}>
+                  <span class="relative px-3 py-1.5 rounded-lg group-hover:bg-gray-100/70 dark:group-hover:bg-white/[0.06] transition-colors duration-200">速查手册</span>
+                  <span class:list={["absolute -bottom-[19px] left-0 right-0 h-[2px] bg-gradient-to-r from-[#007aff] to-[#5856D6] rounded-full transition-transform duration-300 origin-center", pathname.includes('/cheatsheet/') && !isResourcesActive ? "scale-x-100" : "scale-x-0 group-hover:scale-x-100"]}></span>
+                </a>
+              </li>
+              <li class="group">
+                <a href={withBase('/docs/cheatsheet/resources/')} class:list={["nav-link relative text-sm font-medium transition-colors duration-200 py-1 cursor-pointer", isResourcesActive ? "text-gray-900 dark:text-white" : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"]}>
+                  <span class="relative px-3 py-1.5 rounded-lg group-hover:bg-gray-100/70 dark:group-hover:bg-white/[0.06] transition-colors duration-200">术语与导航</span>
+                  <span class:list={["absolute -bottom-[19px] left-0 right-0 h-[2px] bg-gradient-to-r from-[#007aff] to-[#5856D6] rounded-full transition-transform duration-300 origin-center", isResourcesActive ? "scale-x-100" : "scale-x-0 group-hover:scale-x-100"]}></span>
+                </a>
+              </li>
+            </ul>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-open-search
+              class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-white/10 bg-gray-50/50 dark:bg-white/[0.03] text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:border-gray-300 dark:hover:border-white/20 transition-all text-xs cursor-pointer"
+              aria-label="搜索"
+              title="搜索 (Cmd/Ctrl + K)"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+              </svg>
+              <span class="hidden sm:inline">搜索文档</span>
+              <kbd class="hidden sm:inline-flex items-center rounded border border-gray-200 dark:border-white/10 px-1 font-mono text-[10px] text-gray-400">⌘K</kbd>
+            </button>
+            <a
+              href="https://github.com/Momoyeyu/electron-guide"
+              target="_blank"
+              rel="noreferrer"
+              class="p-2 rounded-lg text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-white/10 transition-colors duration-200"
+              aria-label="GitHub 仓库"
+              title="GitHub 仓库"
+            >
+              <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" clip-rule="evenodd"></path>
+              </svg>
+            </a>
+            <button id="theme-toggle" type="button" class="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10 transition-colors duration-300 text-gray-600 dark:text-gray-400 cursor-pointer" aria-label="切换主题">
+              <svg class="hidden dark:block w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
+                <path d="M10 2a1 1 0 011 1v1a1 1 0 11-2 0V3a1 1 0 011-1zm4.22 2.32a1 1 0 011.41 1.41l-.71.71a1 1 0 01-1.41-1.41l.71-.71zM18 10a1 1 0 01-1 1h-1a1 1 0 110-2h1a1 1 0 011 1zm-2.32 4.22a1 1 0 011.41 1.41l-.71.71a1 1 0 01-1.41-1.41l.71-.71zM10 16a1 1 0 011 1v1a1 1 0 11-2 0v-1a1 1 0 011-1zm-4.22-2.32a1 1 0 011.41 1.41l-.71.71a1 1 0 01-1.41-1.41l.71-.71zM2 10a1 1 0 011-1h1a1 1 0 110 2H3a1 1 0 01-1-1zm2.32-4.22a1 1 0 011.41 1.41l.71.71a1 1 0 11-1.41 1.41l-.71-.71zM10 5a5 5 0 100 10 5 5 0 000-10z"></path>
+              </svg>
+              <svg class="block dark:hidden w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
+                <path d="M17.293 13.293A8 8 0 016.707 2.707a8.001 8.001 0 1010.586 10.586z"></path>
+              </svg>
+            </button>
+            <button id="mobile-menu-btn" type="button" class="lg:hidden p-2 rounded-lg hover:bg-gray-100/70 dark:hover:bg-white/[0.06] cursor-pointer" aria-label="菜单">
+              <svg class="w-5 h-5 text-gray-500 dark:text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"></path>
+              </svg>
+            </button>
+          </div>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Mobile drawer -->
+    <div id="mobile-menu-overlay" class="lg:hidden fixed inset-0 bg-black/40 backdrop-blur-sm z-40 opacity-0 pointer-events-none transition-opacity duration-300"></div>
+    <div id="mobile-menu" class="lg:hidden fixed top-0 right-0 h-full w-72 max-w-[82vw] bg-white/95 dark:bg-[#141414]/95 backdrop-blur-xl shadow-2xl z-50 transform translate-x-full transition-transform duration-300 ease-out">
+      <div class="p-6">
+        <div class="flex justify-between items-center mb-6">
+          <span class="text-sm font-semibold text-gray-400 uppercase tracking-wider">教程导航</span>
+          <button id="mobile-menu-close" type="button" class="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-white/[0.06] cursor-pointer" aria-label="关闭菜单">✕</button>
+        </div>
+        <nav class="flex flex-col gap-1">
+          {modules.map((m) => (
+            <a href={firstDocOf(m.id)} class="flex items-center gap-3 py-3 px-4 rounded-xl text-[13px] text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-50 dark:hover:bg-white/[0.04] font-medium">
+              <span class="w-2 h-2 rounded-full" style={`background:${m.dot}`}></span>
+              {m.title}
+            </a>
+          ))}
+        </nav>
+      </div>
+    </div>
+
+    <div id="reading-progress" class="fixed top-0 left-0 h-[2px] bg-gradient-to-r from-[#007aff] via-[#5856D6] to-[#AF52DE] z-[60] transition-[width] duration-100 pointer-events-none" style="width: 0%"></div>
+
+    <main id="main-content" class="flex-1 pt-16">
+      <slot />
+    </main>
+
+    <footer class="bg-white/50 dark:bg-white/[0.02] border-t border-gray-200/60 dark:border-white/[0.06] py-8 mt-auto">
+      <div class="max-w-7xl mx-auto px-6 flex flex-col md:flex-row justify-between items-center gap-3">
+        <p class="text-gray-400 dark:text-gray-500 text-xs">&copy; 2026 Electron Guide · Electron 桌面应用实战教程</p>
+        <p class="text-gray-400 dark:text-gray-500 text-xs">Built with Astro &amp; Tailwind CSS</p>
+      </div>
+    </footer>
+
+    <!-- Search Modal -->
+    <div id="search-modal" data-search-index-url={searchIndexUrl} class="fixed inset-0 z-[80] hidden items-start justify-center pt-[12vh] px-4">
+      <div id="search-backdrop" class="absolute inset-0 bg-black/50 backdrop-blur-sm"></div>
+      <div class="relative w-full max-w-2xl rounded-2xl bg-white dark:bg-[#14161b] border border-gray-200 dark:border-white/10 shadow-2xl overflow-hidden">
+        <div class="flex items-center gap-3 px-4 py-3.5 border-b border-gray-200 dark:border-white/[0.08]">
+          <svg class="w-5 h-5 text-gray-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+          </svg>
+          <input id="search-input" type="text" placeholder="搜索 TypeScript、IPC、Fuses、报错关键词..." class="w-full bg-transparent outline-none text-sm text-gray-900 dark:text-white placeholder-gray-400" autocomplete="off" />
+          <kbd id="search-close" class="cursor-pointer text-[11px] px-1.5 py-0.5 rounded border border-gray-200 dark:border-white/10 text-gray-400">ESC</kbd>
+        </div>
+        <div id="search-results" class="max-h-[55vh] overflow-y-auto p-2 text-sm">
+          <p class="px-3 py-6 text-center text-gray-400 text-xs">输入关键词检索全部教程（支持中文、代码标识符、文件名）</p>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      import { withBase } from '../utils/url';
+
+      // Theme toggle
+      document.getElementById('theme-toggle')?.addEventListener('click', () => {
+        const isDark = document.documentElement.classList.toggle('dark');
+        localStorage.setItem('color-theme', isDark ? 'dark' : 'light');
+      });
+
+      // Mobile menu
+      const mobileBtn = document.getElementById('mobile-menu-btn');
+      const mobileMenu = document.getElementById('mobile-menu');
+      const mobileOverlay = document.getElementById('mobile-menu-overlay');
+      const setMobile = (open: boolean) => {
+        mobileMenu?.classList.toggle('translate-x-full', !open);
+        mobileOverlay?.classList.toggle('opacity-0', !open);
+        mobileOverlay?.classList.toggle('pointer-events-none', !open);
+      };
+      mobileBtn?.addEventListener('click', () => setMobile(true));
+      document.getElementById('mobile-menu-close')?.addEventListener('click', () => setMobile(false));
+      mobileOverlay?.addEventListener('click', () => setMobile(false));
+
+      // Reading progress
+      const progressBar = document.getElementById('reading-progress');
+      const updateProgress = () => {
+        const doc = document.documentElement;
+        const scrollable = doc.scrollHeight - doc.clientHeight;
+        const pct = scrollable > 0 ? (window.scrollY / scrollable) * 100 : 0;
+        if (progressBar) progressBar.style.width = `${Math.min(100, pct)}%`;
+      };
+      window.addEventListener('scroll', updateProgress, { passive: true });
+      updateProgress();
+
+      // Code frame enhancement + copy button
+      document.querySelectorAll('.doc-prose pre.astro-code').forEach((pre) => {
+        if (pre.parentElement?.classList.contains('code-frame')) return;
+        const frame = document.createElement('div');
+        frame.className = 'code-frame';
+        const header = document.createElement('div');
+        header.className = 'code-frame-header';
+        const left = document.createElement('div');
+        left.className = 'flex items-center gap-2';
+        left.innerHTML = '<span class="inline-flex gap-1.5 mr-1"><i class="w-2.5 h-2.5 rounded-full bg-[#ff5f57]/80 block"></i><i class="w-2.5 h-2.5 rounded-full bg-[#febc2e]/80 block"></i><i class="w-2.5 h-2.5 rounded-full bg-[#28c840]/80 block"></i></span>';
+        const lang = document.createElement('span');
+        lang.textContent = (pre.getAttribute('data-language') || 'code').toUpperCase();
+        left.appendChild(lang);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'copy-code-btn';
+        btn.textContent = '复制';
+        btn.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(pre.textContent || '');
+            btn.textContent = '已复制 ✓';
+            setTimeout(() => (btn.textContent = '复制'), 1600);
+          } catch {
+            btn.textContent = '复制失败';
+          }
+        });
+        header.append(left, btn);
+        pre.parentNode?.insertBefore(frame, pre);
+        frame.append(header, pre);
+      });
+
+      // Search modal
+      interface SearchItem {
+        title: string;
+        description: string;
+        moduleTitle: string;
+        url: string;
+        text: string;
+      }
+      let searchIndex: SearchItem[] | null = null;
+      const modal = document.getElementById('search-modal');
+      const input = document.getElementById('search-input') as HTMLInputElement | null;
+      const resultsBox = document.getElementById('search-results');
+
+      const escapeHtml = (s: string) =>
+        s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] || c);
+
+      const openSearch = async () => {
+        modal?.classList.remove('hidden');
+        modal?.classList.add('flex');
+        input?.focus();
+        if (!searchIndex) {
+          try {
+            const indexUrl = modal?.dataset.searchIndexUrl || withBase('/search-index.json');
+            const res = await fetch(indexUrl);
+            searchIndex = await res.json();
+          } catch {
+            searchIndex = [];
+          }
+        }
+      };
+      const closeSearch = () => {
+        modal?.classList.add('hidden');
+        modal?.classList.remove('flex');
+      };
+
+      document.querySelectorAll('[data-open-search]').forEach((el) => el.addEventListener('click', openSearch));
+      document.getElementById('search-backdrop')?.addEventListener('click', closeSearch);
+      document.getElementById('search-close')?.addEventListener('click', closeSearch);
+
+      window.addEventListener('keydown', (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+          e.preventDefault();
+          if (modal?.classList.contains('hidden')) openSearch();
+          else closeSearch();
+        }
+        if (e.key === 'Escape') closeSearch();
+      });
+
+      input?.addEventListener('input', () => {
+        const q = input.value.trim().toLowerCase();
+        if (!resultsBox) return;
+        if (!q) {
+          resultsBox.innerHTML = '<p class="px-3 py-6 text-center text-gray-400 text-xs">输入关键词检索全部教程（支持中文、代码标识符、文件名）</p>';
+          return;
+        }
+        const terms = q.split(/\s+/).filter(Boolean);
+        const hits = (searchIndex || [])
+          .map((item) => {
+            const title = item.title.toLowerCase();
+            const desc = item.description.toLowerCase();
+            const body = item.text.toLowerCase();
+            let score = 0;
+            for (const t of terms) {
+              if (title.includes(t)) score += 12;
+              if (desc.includes(t)) score += 5;
+              const idx = body.indexOf(t);
+              if (idx >= 0) score += 2;
+            }
+            return { item, score };
+          })
+          .filter((h) => h.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 12);
+
+        if (!hits.length) {
+          resultsBox.innerHTML = `<p class="px-3 py-6 text-center text-gray-400 text-xs">没有找到与「${escapeHtml(input.value)}」相关的内容</p>`;
+          return;
+        }
+        resultsBox.innerHTML = hits
+          .map(({ item }) => {
+            const lowerBody = item.text.toLowerCase();
+            const pos = lowerBody.indexOf(terms[0]);
+            const snippet =
+              pos >= 0
+                ? item.text.slice(Math.max(0, pos - 32), pos + 90)
+                : item.description;
+            return `<a href="${item.url}" class="block px-3.5 py-3 rounded-xl hover:bg-gray-100 dark:hover:bg-white/[0.06] transition-colors">
+              <div class="flex items-center gap-2 mb-1">
+                <span class="text-[11px] px-1.5 py-0.5 rounded bg-[#007aff]/10 text-[#007aff] dark:text-[#409cff]">${escapeHtml(item.moduleTitle)}</span>
+                <span class="font-semibold text-gray-900 dark:text-white">${escapeHtml(item.title)}</span>
+              </div>
+              <p class="text-xs text-gray-500 dark:text-gray-400 line-clamp-2">${escapeHtml(snippet)}</p>
+            </a>`;
+          })
+          .join('');
+      });
+    </script>
+  </body>
+</html>
