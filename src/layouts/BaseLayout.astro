@@ -11,7 +11,7 @@ interface Props {
 
 const {
   title = 'Electron Guide - Electron 桌面应用实战教程',
-  description = 'Electron Guide：生产级 Electron 桌面应用实战教程，覆盖 JS/TS 核心、三进程隔离、类型安全 IPC、Vue 3 渲染层、安全基线与工程化交付。',
+  description = 'Electron Guide：工业级 Electron 桌面应用实战教程，覆盖 JS/TS 核心、三进程隔离、类型安全 IPC、Vue 3 渲染层、本地运行时内核、控制面协议、安全基线与工程化交付。',
 } = Astro.props;
 
 const allDocs = await getCollection('docs');
@@ -63,10 +63,10 @@ const isResourcesActive = pathname.startsWith('/docs/cheatsheet/resources');
 
           <div class="hidden lg:flex items-center">
             <ul class="flex items-center gap-1">
-              {modules.slice(0, 4).map((m) => (
+              {modules.filter((m) => m.id !== 'cheatsheet').map((m) => (
                 <li class="group">
-                  <a href={firstDocOf(m.id)} class:list={["nav-link relative text-sm font-medium transition-colors duration-200 py-1 cursor-pointer", pathname.includes(`/${m.id}/`) ? "text-gray-900 dark:text-white" : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"]}>
-                    <span class="relative px-3 py-1.5 rounded-lg group-hover:bg-gray-100/70 dark:group-hover:bg-white/[0.06] transition-colors duration-200">
+                  <a href={firstDocOf(m.id)} class:list={["nav-link relative whitespace-nowrap text-sm font-medium transition-colors duration-200 py-1 cursor-pointer", pathname.includes(`/${m.id}/`) ? "text-gray-900 dark:text-white" : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"]}>
+                    <span class="relative px-2.5 xl:px-3 py-1.5 rounded-lg group-hover:bg-gray-100/70 dark:group-hover:bg-white/[0.06] transition-colors duration-200">
                       {m.shortTitle}
                     </span>
                     <span class:list={["absolute -bottom-[19px] left-0 right-0 h-[2px] bg-gradient-to-r from-[#007aff] to-[#5856D6] rounded-full transition-transform duration-300 origin-center", pathname.includes(`/${m.id}/`) ? "scale-x-100" : "scale-x-0 group-hover:scale-x-100"]}></span>
@@ -77,14 +77,14 @@ const isResourcesActive = pathname.startsWith('/docs/cheatsheet/resources');
             <div class="w-px h-4 bg-gray-200 dark:bg-white/[0.08] mx-3"></div>
             <ul class="flex items-center gap-1">
               <li class="group">
-                <a href={firstDocOf('cheatsheet')} class:list={["nav-link relative text-sm font-medium transition-colors duration-200 py-1 cursor-pointer", pathname.includes('/cheatsheet/') && !isResourcesActive ? "text-gray-900 dark:text-white" : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"]}>
-                  <span class="relative px-3 py-1.5 rounded-lg group-hover:bg-gray-100/70 dark:group-hover:bg-white/[0.06] transition-colors duration-200">速查手册</span>
+                <a href={firstDocOf('cheatsheet')} class:list={["nav-link relative whitespace-nowrap text-sm font-medium transition-colors duration-200 py-1 cursor-pointer", pathname.includes('/cheatsheet/') && !isResourcesActive ? "text-gray-900 dark:text-white" : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"]}>
+                  <span class="relative px-2.5 xl:px-3 py-1.5 rounded-lg group-hover:bg-gray-100/70 dark:group-hover:bg-white/[0.06] transition-colors duration-200">速查手册</span>
                   <span class:list={["absolute -bottom-[19px] left-0 right-0 h-[2px] bg-gradient-to-r from-[#007aff] to-[#5856D6] rounded-full transition-transform duration-300 origin-center", pathname.includes('/cheatsheet/') && !isResourcesActive ? "scale-x-100" : "scale-x-0 group-hover:scale-x-100"]}></span>
                 </a>
               </li>
               <li class="group">
-                <a href={withBase('/docs/cheatsheet/resources/')} class:list={["nav-link relative text-sm font-medium transition-colors duration-200 py-1 cursor-pointer", isResourcesActive ? "text-gray-900 dark:text-white" : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"]}>
-                  <span class="relative px-3 py-1.5 rounded-lg group-hover:bg-gray-100/70 dark:group-hover:bg-white/[0.06] transition-colors duration-200">术语与导航</span>
+                <a href={withBase('/docs/cheatsheet/resources/')} class:list={["nav-link relative whitespace-nowrap text-sm font-medium transition-colors duration-200 py-1 cursor-pointer", isResourcesActive ? "text-gray-900 dark:text-white" : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"]}>
+                  <span class="relative px-2.5 xl:px-3 py-1.5 rounded-lg group-hover:bg-gray-100/70 dark:group-hover:bg-white/[0.06] transition-colors duration-200">术语与导航</span>
                   <span class:list={["absolute -bottom-[19px] left-0 right-0 h-[2px] bg-gradient-to-r from-[#007aff] to-[#5856D6] rounded-full transition-transform duration-300 origin-center", isResourcesActive ? "scale-x-100" : "scale-x-0 group-hover:scale-x-100"]}></span>
                 </a>
               </li>

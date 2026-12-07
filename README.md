@@ -1,18 +1,20 @@
 # Electron Guide
 
-面向生产环境的 Electron 桌面应用工程实战知识库，系统梳理 JavaScript / TypeScript 核心机制、Main / Preload / Renderer 三进程隔离、类型安全 IPC、二进制安全加固与跨平台安装包交付，并结合开源桌面项目 [momo](https://github.com/Momoyeyu/momo) 解析真实工程设计。
+面向生产环境的工业级 Electron 桌面应用实战教程。全站自包含提供可直接复制运行的 TypeScript、Vue 3、Rust、YAML 与 MJS 工程模板，系统讲解从语言机制、三进程隔离、类型安全 IPC，到本地运行时内核、统一控制面协议、二进制加固与跨平台交付的完整工程闭环。
 
 **在线阅读**：<https://momoyeyu.github.io/electron-guide/>
+**仓库地址**：<https://github.com/Momoyeyu/electron-guide>
 
-## 知识模块
+## 知识模块（6 大模块 · 20 篇实战文档）
 
-| 模块 | 核心内容 |
-|---|---|
-| **全景与工程起步** | 分层学习路径、AI 编码协作与 Code Review 守则、标准目录拓扑与 electron-vite 开发工作流 |
-| **JS/TS 核心速成** | Node 与 Chromium 宿主差异、ESM 模块、结构化类型与可辨识联合、泛型契约、事件循环与 Zod 边界校验 |
-| **Electron 架构与实战** | 三进程隔离与多视图组合、四段式类型安全 IPC、Vue 3 状态流与竞态守卫、Fuses 安全基线与多进程调试 |
-| **桌面端工程化交付** | app.asar 与 Electron Forge / electron-builder 打包、签名公证与自动更新、Sidecar 子进程回收、Vitest 与 Playwright 原生包测试 |
-| **拿来即用速查手册** | 高频命令、最小安全配置集合、常见报错定位表、核心术语与开源参考仓库索引 |
+| 模块 | 篇数 | 核心内容 |
+|---|---|---|
+| **全景与工程起步** | 3 | 分层学习路径、AI 编码协作与 Code Review 高风险清单、桌面壳与运行时内核全景拓扑、标准目录结构与 electron-vite 三端工作流 |
+| **JS/TS 核心速成** | 4 | 值模型与 ESM 模块、结构化类型与可辨识联合穷尽检查、泛型与条件类型契约推导、单线程事件循环、级联取消与 Zod 边界校验 |
+| **Electron 架构与实战** | 5 | Flavor 隔离与特权协议、`BaseWindow + WebContentsView` 多视图与空闲回收、四段式模块与声明式 IPC 契约引擎、Vue 3 分层状态与流式竞态调和、Fuses 加固与敏感信息保护、多进程抓包与疑难故障排查 |
+| **本地运行时与控制面** | 3 | 壳与内核四层解耦、统一 `ControlPlane` 与双传输 JSON-RPC（`fd-rpc` / 回环 WebSocket）、代际串行 `RuntimeSessionCoordinator`、三级会话身份与流式 Turn 链路、SQLite WAL 幂等迁移、有界内存流式读取与特性物理裁剪 |
+| **桌面端工程化交付** | 3 | `app.asar` 归档与结构断言、签名公证与 `electron-updater` 增量更新、Rust `napi-rs` 原生扩展、跨平台进程树回收与 `MAX_PATH` 治理、三层验证体系与 Playwright 原生包验收 |
+| **拿来即用速查手册** | 2 | 高频命令与安全配置速查、常见报错定位对照表、核心术语表与全站可复用代码模板索引 |
 
 ## 本地开发
 
@@ -38,4 +40,5 @@ SITE_URL=https://momoyeyu.github.io BASE_PATH=/electron-guide pnpm build
 ## 技术栈与部署
 
 - **站点框架**：Astro 5 + MDX + Tailwind CSS 4 + TypeScript
+- **子路径适配**：所有站内导航均通过 `withBase()` 在构建期直连解析，兼容根路径与 GitHub Pages 子路径部署。
 - **自动部署**：推送至 `main` 分支或在 Actions 中手动触发 `Deploy to GitHub Pages` 工作流（`.github/workflows/deploy-pages.yml`），自动构建并发布至 GitHub Pages。

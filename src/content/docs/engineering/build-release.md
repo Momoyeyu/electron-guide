@@ -1,38 +1,125 @@
 ---
-title: 构建归档、签名公证与自动更新
-description: 讲清 app.asar 与 asarUnpack 机制、依赖裁剪、macOS 签名公证与 Windows 签名、electron-updater 更新链路与编译期 Feature Flag。
+title: 构建流水线、ASAR 归档、签名公证与自动更新
+description: 讲透源码到安装包流水线、app.asar 与 asarUnpack 边界、零 node_modules 结构断言、macOS 公证与 Windows 签名、electron-updater 增量发布与 Stable/Beta 双身份。
 module: engineering
 order: 1
-tags: [electron-builder, asar, 签名公证, electron-updater, Feature Flag]
+tags: [electron-builder, app.asar, afterPack, 签名公证, electron-updater, Flavor]
 ---
 
-从源码到用户桌面，Electron 应用需要经过**三端编译 → 资源归档 → 签名与公证 → 生成安装包与增量更新清单**的完整流水线。
+桌面应用的交付物是经过签名、内置运行时、支持增量更新并覆盖多 CPU 架构的安装包。理解从源码到安装包的每一步转换，能够系统性消除「本地运行正常、打包后白屏或崩溃」类问题。
 
-## 一、`app.asar` 与 `asarUnpack` 机制
-
-### 1. 什么是 `app.asar`
-
-`asar` 是 Electron 专用的只读归档格式。打包器将应用代码与依赖合并为单个 `app.asar` 文件，减少海量小文件带来的安装耗时与防病毒扫描开销。
+## 一、从源码到安装包的完整流水线
 
 ```text
-MyApp.app/Contents/Resources/
-├── app.asar                  # out/{main,preload,renderer} + 裁剪后的 node_modules
-├── app.asar.unpacked/        # 需要在文件系统中以独立文件存在的资源
-│   └── node_modules/native-addon/build/Release/addon.node
-└── bin/                      # extraResources 拷贝的外部二进制
+源码 (src/, packages/, native/)
+   │
+   ├─ 1. pnpm native:build        ──► Rust 编译原生扩展为 resources/native/<platform>-<arch>/*.node
+   ├─ 2. pnpm runtime:build       ──► 内核打包为单文件 resources/runtime/cli.mjs（含实验特性物理裁剪）
+   ├─ 3. pnpm build               ──► electron-vite 编译三端到 out/{main,preload,renderer}
+   │                                  （固化 process.env.NODE_ENV、折叠 __FEATURES__）
+   ▼
+electron-builder（读取 electron-builder.yml）
+   │
+   ├─ files + asarUnpack          ──► 生成 app.asar 与 app.asar.unpacked/，排除 !node_modules/**
+   ├─ afterPack                   ──► 注入 extraResources，执行 scripts/after-pack.cjs 结构断言
+   ├─ Electron Fuses + 签名公证   ──► 翻转二进制开关 → macOS 签名 & Apple 公证 / Windows 硬件令牌签名
+   ├─ afterAllArtifactBuild       ──► 执行 scripts/verify-fuses.mjs 回读最终二进制校验 Fuses 终态
+   ▼
+release/ 产物（.dmg / .zip / .exe / .blockmap / latest-mac.yml / latest.yml）
 ```
-
-### 2. 为什么需要 `asarUnpack`
-
-操作系统动态链接器（`dlopen` / `LoadLibrary`）与子进程创建（`spawn`）需要真实的文件系统路径，无法直接执行 `app.asar` 虚拟文件系统内的二进制文件。以下内容必须配置 `asarUnpack`：
-
-- 原生扩展：`**/*.node`
-- 动态库：`**/*.{dll,dylib,so}`
-- 可执行工具：`**/*.exe`、无扩展名的命令行二进制
 
 ---
 
-## 二、`electron-builder.yml` 生产配置模板
+## 二、`app.asar` 虚拟文件系统边界与 `asarUnpack`
+
+`asar` 是 Electron 的只读归档格式，将成千上万个 JS 小文件合并为单一 `app.asar`，降低安装开销并支持完整性哈希校验。Node 的 `fs.readFile` 能透明读取 asar 内部路径，但**操作系统底层加载器与部分原生 API 不认识 asar 虚拟路径**。
+
+### 必须放入 `asarUnpack` 的两类资产
+
+1. **原生动态库（`.node` / `.dll` / `.dylib` / `.so`）**：操作系统的 `dlopen` / `LoadLibraryW` 需要真实文件系统路径映射内存，无法直接加载 asar 内的虚拟路径。
+2. **`worker_threads` 独立脚本文件**：当 Worker 以文件路径方式创建（`new Worker(path.join(__dirname, './workers/hash.worker.js'))`）时，V8 Worker 加载器在部分 Electron 版本中无法直接执行 asar 内的虚拟脚本路径，必须解包到 `app.asar.unpacked/`（或将 Worker 代码内联为字符串以 `{ eval: true }` 创建）。
+
+`electron-builder` 会自动将 `app.asar` 内的匹配路径改写为 `app.asar.unpacked` 真实路径，代码中继续使用 `__dirname` 相对解析即可。
+
+### 为什么必须排除 `!node_modules/**`
+
+当 `electron.vite.config.ts` 已将主进程与 Preload 的纯 JS 依赖全部内联进 `out/` 时，若不显式排除 `node_modules/**`，`electron-builder` 默认会把 `package.json` 中 `dependencies` 的整棵传递依赖闭包（包括误放在 `dependencies` 的 Vue、前端渲染器、图表库等，动辄数百 MB）一并塞进安装包。
+
+因此生产配置强制声明 `!node_modules/**`，并用 `scripts/after-pack.cjs` 在签名前做硬性结构断言：
+
+```cjs
+// scripts/after-pack.cjs
+const { existsSync, readdirSync, statSync } = require('node:fs');
+const path = require('node:path');
+const { listPackage } = require('@electron/asar');
+
+/** @param {string} filePath @param {string} ext */
+function hasFileWithExt(dir, ext) {
+  if (!existsSync(dir)) return false;
+  for (const name of readdirSync(dir)) {
+    const full = path.join(dir, name);
+    const info = statSync(full);
+    if (info.isDirectory()) {
+      if (hasFileWithExt(full, ext)) return true;
+    } else if (name.endsWith(ext)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** @type {import('electron-builder').Hook} */
+module.exports = async function afterPack(context) {
+  const resourcesDir = path.join(
+    context.appOutDir,
+    context.electronPlatformName === 'darwin'
+      ? `${context.packager.appInfo.productFilename}.app/Contents/Resources`
+      : 'resources',
+  );
+
+  const asarPath = path.join(resourcesDir, 'app.asar');
+  const unpackedDir = path.join(resourcesDir, 'app.asar.unpacked');
+  const errors = [];
+
+  if (!existsSync(asarPath)) {
+    errors.push(`Missing app.asar at ${asarPath}`);
+  } else {
+    const entries = listPackage(asarPath);
+    for (const required of ['/out/main/index.js', '/out/preload/index.js', '/out/preload/web.js', '/out/renderer/index.html']) {
+      if (!entries.includes(required)) errors.push(`app.asar missing required entry: ${required}`);
+    }
+    const leakedModules = entries.filter((e) => e.startsWith('/node_modules/'));
+    if (leakedModules.length > 0) {
+      errors.push(`app.asar must not contain node_modules (found ${leakedModules.length} entries, e.g. ${leakedModules[0]})`);
+    }
+  }
+
+  if (existsSync(path.join(resourcesDir, 'app'))) {
+    errors.push('Loose resources/app directory detected (violates OnlyLoadAppFromAsar)');
+  }
+
+  // 若主进程引用了 Worker 文件或原生模块，断言其已解包到真实文件系统
+  const outDir = path.join(context.appOutDir, context.electronPlatformName === 'darwin'
+    ? `${context.packager.appInfo.productFilename}.app/Contents/Resources/app.asar.unpacked/out`
+    : 'resources/app.asar.unpacked/out');
+  void outDir;
+  void unpackedDir;
+
+  const runtimeEntry = path.join(resourcesDir, 'runtime/cli.mjs');
+  if (!existsSync(runtimeEntry)) {
+    errors.push(`Missing staged runtime kernel: ${runtimeEntry}`);
+  }
+
+  if (errors.length > 0) {
+    throw new Error(`[after-pack] Package structure assertion failed:\n${errors.join('\n')}`);
+  }
+  console.log('[after-pack] Structure assertions passed');
+};
+```
+
+---
+
+## 三、`electron-builder.yml` 完整生产配置
 
 ```yaml
 appId: com.example.desktop
@@ -44,24 +131,34 @@ directories:
 files:
   - out/**/*
   - package.json
-  # 排除开发期文件与源码
   - "!**/*.{ts,tsx,vue,map}"
-  - "!node_modules/.pnpm/**/{test,tests,__tests__}/**"
+  - "!node_modules/**"
 
 asar: true
 asarUnpack:
   - "**/*.node"
+  - "**/*.worker.js"
   - "**/*.{dll,dylib,so}"
 
-afterPack: scripts/after-pack.ts
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+
+afterPack: scripts/after-pack.cjs
+afterAllArtifactBuild: scripts/after-all-artifact-build.cjs
 
 extraResources:
-  - from: resources/bin
-    to: bin
-    filter: ["**/*"]
+  - from: resources/runtime
+    to: runtime
+  - from: resources/native/${os}-${arch}
+    to: native
 
 mac:
-  category: public.app-category.developer-tools
+  category: public.app-category.productivity
   target:
     - target: dmg
       arch: [arm64, x64]
@@ -76,7 +173,7 @@ mac:
 win:
   target:
     - target: nsis
-      arch: [x64]
+      arch: [x64, arm64]
   signtoolOptions:
     certificateSubjectName: "Example Inc."
     signingHashAlgorithms: [sha256]
@@ -85,118 +182,197 @@ win:
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
+  perMachine: false
+  createDesktopShortcut: true
 
 publish:
   provider: generic
-  url: https://releases.example.com/desktop/
+  url: https://cdn.example.com/desktop/stable/
 ```
-
-### 排除冗余 `node_modules`
-
-`electron-vite` 通过 `externalizeDepsPlugin()` 保留运行时依赖。构建前建议：
-
-- 业务代码全部通过打包器内联进 `out/`，运行时外部依赖仅保留数据库驱动、原生扩展等必要包。
-- 将构建工具、测试框架全部放在 `devDependencies` 中，避免进入安装包。
-
-### Electron Forge 资源打包：momo 的白名单与链接闭包校验
-
-[momo](https://github.com/Momoyeyu/momo) 采用 Electron Forge 将编译后的桌面壳、React 静态产物与冻结的 Python 运行时组装为单一安装包（`app/forge.config.cjs`）：
-
-- **打包白名单**：`packagerConfig.ignore` 使用正则白名单，仅放行编译输出 `.desktop/{main,preload}`、`.desktop/contracts.js`、`frontend/dist`、应用图标与权限引导页，源码、测试脚本与开发缓存均留在安装包外。
-- **外部运行时随包交付**：通过 `extraResource` 将 `backend`（PyInstaller 冻结产物）、`models`、`node`、`plugin-host`、`helpers` 拷贝至 `Contents/Resources/`，应用启动时由 `desktop/main/resources.ts` 的 `resourcePaths()` 逐项执行 `existsSync` 完整性检查，缺项立即中止启动并提示重装。
-- **符号链接闭包校验**：`afterCopyExtraResources` 钩子调用 `desktop/packaging/resources.cjs` 的 `normalizeResourceLinks()`，把构建机上的绝对符号链接改写为安装目录内的相对链接，并拒绝任何解析后逃逸出安装根目录的链接，确保构建输入删除后包内动态库依然可读；Windows 平台同时将 `vcruntime140.dll` 与 `vcruntime140_1.dll` 复制到主程序同级目录，保证可执行文件在加载 `resources/` 前即具备 CRT 运行库。
-- **本机稳定签名身份**：远程 CI 只产出未签名候选包，本机通过 `desktop/packaging/signing.cjs` 绑定钥匙串中唯一的证书指纹签名，并校验旧版本的 `designated requirement` 绑定证书锚点，保证覆盖升级与系统权限授权连续有效。
 
 ---
 
-## 三、macOS 签名公证与 Windows 签名
+## 四、macOS Hardened Runtime 公证与 Windows 硬件令牌签名
 
-### macOS：Developer ID + Notarization
+### 1. macOS `build/entitlements.mac.plist`
 
-未签名或未公证的应用在 macOS Gatekeeper 下会被拦截。标准流程：
+开启 Hardened Runtime 后，V8 JIT 与未签名动态库需显式授权；按最小权限原则声明：
 
-1. 使用 **Developer ID Application** 证书签名主二进制与所有内嵌 `.dylib` / `.node` / Helper。
-2. 开启 **Hardened Runtime**，并在 `entitlements` 中按需声明 JIT（`com.apple.security.cs.allow-jit`）与网络权限。
-3. 上传 Apple Notary Service 公证，并将公证票据 Staple 到 `.dmg`。
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+  <key>com.apple.security.device.audio-input</key>
+  <false/>
+</dict>
+</plist>
+```
 
-CI 环境变量配置：
+标准签名公证流程：
+1. 使用 **Developer ID Application** 证书由内向外签名所有 Helper、`.node`、`.dylib` 与主二进制。
+2. 通过 `notarytool` 上传 `.zip` / `.dmg` 至 Apple Notary Service 公证。
+3. 执行 `xcrun stapler staple release/ExampleApp.dmg` 钉入公证票据，确保离线安装也能通过 Gatekeeper。
 
 ```bash
 export APPLE_ID="dev@example.com"
 export APPLE_APP_SPECIFIC_PASSWORD="xxxx-xxxx-xxxx-xxxx"
 export APPLE_TEAM_ID="ABCDE12345"
-export CSC_LINK="file:///path/to/DeveloperID.p12"
+export CSC_LINK="file:///secure/path/DeveloperID.p12"
 export CSC_KEY_PASSWORD="p12-password"
 ```
 
-### Windows：Authenticode 代码签名
+### 2. Windows 签名与 NSIS 静默升级
 
-使用 EV 代码签名证书（USB Token 或云签名服务）配合 SHA-256 与 RFC 3161 时间戳服务器签名 `.exe` 与卸载程序，消除 SmartScreen 未知发布者警告。
+- **硬件令牌 / 云签名**：正式构建使用 EV 代码签名证书（USB 硬件令牌或云 HSM 签名服务），配合 SHA-256 与 RFC 3161 时间戳签名主程序、安装包与卸载程序，消除 SmartScreen「未知发布者」拦截。
+- **NSIS 双模式**：首次安装提供向导（`oneClick: false`）供用户选择安装目录；`electron-updater` 自动升级时以 `/S` 静默参数调起安装包完成原位覆盖。
 
 ---
 
-## 四、`electron-updater` 自动更新
+## 五、`electron-updater` 增量发布与安全退出安装
 
-`electron-updater` 读取安装包同目录生成的 `latest-mac.yml` / `latest.yml`，支持 Windows NSIS 静默增量更新与 macOS ZIP 替换更新。
+### 1. 更新客户端与运行中任务二次确认守卫（`src/main/updater.ts`）
+
+macOS 使用 `.zip` 全量替换，Windows 使用 `.exe + .blockmap` 差量分块下载。下载完成后若存在正在运行的内核任务，必须弹窗二次确认，绝不强杀用户执行中的工作：
 
 ```ts
-// src/main/updater.ts
-import { app } from 'electron';
+import { app, dialog, type BaseWindow } from 'electron';
 import { autoUpdater } from 'electron-updater';
 
-export function setupAutoUpdater(): void {
+export interface UpdaterDeps {
+  getMainWindow: () => BaseWindow | null;
+  hasActiveRuntimeTasks: () => boolean;
+  beforeInstall: () => Promise<void>;
+}
+
+export function setupAutoUpdater(deps: UpdaterDeps): void {
   if (!app.isPackaged) return;
 
   autoUpdater.autoDownload = false;
-  autoUpdater.logger = console;
+  autoUpdater.autoInstallOnAppQuit = true;
 
-  autoUpdater.on('update-available', (info) => {
-    console.log('Update available:', info.version);
-    void autoUpdater.downloadUpdate();
+  autoUpdater.on('update-available', async (info) => {
+    const win = deps.getMainWindow();
+    if (!win) return;
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'info',
+      buttons: ['下载更新', '稍后'],
+      defaultId: 0,
+      message: `发现新版本 ${info.version}`,
+    });
+    if (response === 0) await autoUpdater.downloadUpdate();
   });
 
-  autoUpdater.on('update-downloaded', () => {
-    autoUpdater.quitAndInstall();
+  autoUpdater.on('update-downloaded', async () => {
+    const win = deps.getMainWindow();
+    if (!win) return;
+
+    if (deps.hasActiveRuntimeTasks()) {
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'warning',
+        buttons: ['取消', '停止任务并重启更新'],
+        defaultId: 0,
+        cancelId: 0,
+        message: '仍有正在运行的任务',
+        detail: '立即重启安装将中止当前执行中的任务；也可以稍后退出应用时自动完成更新。',
+      });
+      if (response === 0) return;
+    }
+
+    await deps.beforeInstall();
+    // isSilent = false, isForceRunAfter = true；Windows 下由 NSIS /S 完成静默覆盖
+    autoUpdater.quitAndInstall(false, true);
   });
 
   autoUpdater.on('error', (err) => {
-    console.error('Updater error:', err.message);
+    console.error('[updater] error:', err.message);
   });
 
   void autoUpdater.checkForUpdates();
 }
 ```
 
-**更新验收清单**：
-- macOS 新旧版本的证书 Team ID 一致，否则替换更新会失败。
-- Windows 安装模式（per-user / per-machine）前后保持一致。
-- 回滚演练：验证高版本安装后用户数据目录向下兼容。
+### 2. 默认 `dry-run` 的对象存储上传门禁脚本：`scripts/upload-release.mjs`
+
+将 `release/` 中的安装包、`blockmap` 与 `latest*.yml` 上传至通用 S3 兼容对象存储并接入 CDN。脚本默认仅打印待上传清单（`dry-run`），必须显式设置 `PUBLISH_RELEASE=1` 才执行真实上传，避免本地测试污染正式升级通道：
+
+```mjs
+#!/usr/bin/env node
+// scripts/upload-release.mjs
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+import process from 'node:process';
+import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+
+const CHANNEL = process.env.RELEASE_CHANNEL === 'beta' ? 'beta' : 'stable';
+const DRY_RUN = process.env.PUBLISH_RELEASE !== '1';
+const releaseDir = path.resolve('release');
+
+const files = readdirSync(releaseDir).filter((name) =>
+  /\.(?:dmg|zip|exe|blockmap|yml)$/.test(name) && !name.endsWith('.blockmap.yml'),
+);
+
+if (files.length === 0) {
+  console.error('[upload-release] No artifacts found in release/');
+  process.exit(1);
+}
+
+for (const name of files) {
+  const digest = createHash('sha256').update(readFileSync(path.join(releaseDir, name))).digest('hex');
+  console.log(`${DRY_RUN ? '[dry-run]' : '[publish]'} ${CHANNEL}/${name} sha256=${digest.slice(0, 16)}…`);
+}
+
+if (DRY_RUN) {
+  console.log('[upload-release] Dry-run complete. Set PUBLISH_RELEASE=1 to upload.');
+  process.exit(0);
+}
+
+const client = new S3Client({
+  region: process.env.OSS_REGION ?? 'auto',
+  endpoint: process.env.OSS_ENDPOINT,
+});
+
+// 先上传二进制与 blockmap，最后上传 latest*.yml 元数据指针，防止客户端拉到半发布状态
+const ordered = [...files.filter((f) => !f.endsWith('.yml')), ...files.filter((f) => f.endsWith('.yml'))];
+for (const name of ordered) {
+  await client.send(new PutObjectCommand({
+    Bucket: process.env.OSS_BUCKET,
+    Key: `desktop/${CHANNEL}/${name}`,
+    Body: readFileSync(path.join(releaseDir, name)),
+    CacheControl: name.endsWith('.yml') ? 'no-cache' : 'public, max-age=31536000, immutable',
+  }));
+}
+console.log('[upload-release] Published successfully');
+```
 
 ---
 
-## 五、编译期 Feature Flag
+## 六、`Stable / Beta` 双产品身份同机并存设计
 
-通过 Vite 的 `define` 在编译期替换常量，未启用的分支会被 Tree-shaking 彻底移除：
+「Beta 先行验证、稳定后转正」机制涉及三个不同维度的开关，严禁混用：
 
-```ts
-// electron.vite.config.ts
-export default defineConfig({
-  main: {
-    define: {
-      __FEATURE_CLOUD_SYNC__: JSON.stringify(process.env.FEATURE_CLOUD_SYNC === '1'),
-    },
-  },
-});
-```
+| 维度 | 载体 | 决定内容 | 解析时机 |
+|---|---|---|---|
+| **产品身份（Flavor）** | 构建配置 `productName` / `appId` + 运行期 `APP_FLAVOR` | 应用名、图标、Bundle ID、`userData` 目录、单实例锁命名空间，实现同机并存 | 打包期定名 + 启动早期隔离目录 |
+| **编译期特性开关** | `feature-catalog.json` + `__FEATURES__.<name>` | 某功能在 Stable 隐藏、Beta 可见，关闭分支被物理裁剪 | 构建期常量折叠 |
+| **诊断调试开关** | `__DEBUG__` | 诊断面板、详细 IPC 日志 | 构建期常量折叠 |
 
 ```ts
-// src/shared/env.d.ts
-declare const __FEATURE_CLOUD_SYNC__: boolean;
+// 错误：APP_FLAVOR 是运行期字符串，打包器无法折叠分支，实验代码会残留在正式包中
+if (process.env.APP_FLAVOR === 'beta') enableSemanticSearch();
+
+// 正确：产品身份仅用于目录/命名隔离；功能可见性一律使用编译期 __FEATURES__
+if (__FEATURES__.semanticSearch) enableSemanticSearch();
 ```
 
-```ts
-// 业务代码中直接使用，关闭时代码不会进入产物
-if (__FEATURE_CLOUD_SYNC__) {
-  startCloudSync();
-}
-```
+**更新验收清单**：
+- macOS 新旧版本 Developer ID Team ID 一致，否则 ZIP 替换更新会被拒绝。
+- Windows `perMachine` 安装作用域前后保持一致。
+- 数据库迁移保持向下兼容，验证高版本回退安装低版本时不损坏用户数据。

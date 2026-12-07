@@ -3,7 +3,7 @@
   "type": "module",
   "version": "1.0.0",
   "private": true,
-  "description": "Electron Guide：生产级 Electron 桌面应用实战教程，覆盖 JS/TS、三进程架构、类型安全 IPC、安全基线与工程化交付",
+  "description": "Electron Guide：工业级 Electron 桌面应用实战教程，覆盖 JS/TS、三进程架构、类型安全 IPC、本地运行时内核、控制面协议、安全基线与工程化交付",
   "scripts": {
     "dev": "astro dev --host 127.0.0.1 --port 4322",
     "build": "astro build",

@@ -6,7 +6,7 @@ const docs = defineCollection({
   schema: z.object({
     title: z.string(),
     description: z.string(),
-    module: z.enum(['start', 'typescript', 'electron', 'engineering', 'cheatsheet']),
+    module: z.enum(['start', 'typescript', 'electron', 'runtime', 'engineering', 'cheatsheet']),
     order: z.number(),
     badge: z.string().optional(),
     tags: z.array(z.string()).default([]),

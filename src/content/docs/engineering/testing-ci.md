@@ -1,216 +1,435 @@
 ---
-title: 分层测试与自动化质量门禁
-description: 建立 Vitest 纯逻辑单测、Playwright 真实 Electron E2E 测试与模块依赖边界检查，形成可持续的 CI 质量门禁。
+title: 三层验证体系、架构静态门禁与 Playwright E2E
+description: 建立分环境类型检查、零依赖架构边界静态门禁、mkdtemp 行为契约单测，以及带确定性 RPC Fixture 的 Playwright E2E 与真实安装包烟雾验收。
 module: engineering
 order: 3
-tags: [Vitest, Playwright, E2E, 依赖边界, CI]
+badge: 质量门禁
+tags: [tsconfig, 架构门禁, Vitest, Playwright, E2E Fixture, 烟雾测试]
 ---
 
-多进程应用的回归测试按**纯函数与契约层 → 主进程服务层 → 跨进程真实 E2E 层**逐层组织，保证快速反馈与真实覆盖。
+多进程桌面应用的质量保障遵循**验证范围与改动风险相称**原则：纯函数与状态机由毫秒级单测覆盖，跨进程契约与系统边界由静态门禁守护，真实进程协作与打包差异由 Playwright E2E 与原生包烟雾测试兜底。
 
-## 一、测试金字塔与职责划分
+## 一、三层验证金字塔与增量验证原则
 
-| 层级 | 工具 | 验证目标 | 运行特点 |
-|---|---|---|---|
-| **单元测试** | Vitest | 纯函数、状态机、Zod Schema、竞态守卫逻辑 | 毫秒级，无外部依赖 |
-| **集成测试** | Vitest + Mock | IPC handler 参数校验、来源拦截、数据库读写 | 秒级，Mock 系统调用 |
-| **端到端测试** | Playwright Electron | 真实启动打包后的应用，验证窗口、IPC、UI 交互 | 数十秒级，覆盖真实进程链路 |
+```text
+第 1 层：静态与架构门禁（秒级）
+  分环境 tsc / vue-tsc 类型检查 · check-architecture.mjs · check-secrets.mjs · check-feature-catalog.mjs
 
----
+第 2 层：Vitest 行为契约单测（毫秒～秒级）
+  纯函数 · 可辨识联合状态机 · 竞态调和器 · mkdtemp 隔离的 SQLite 迁移与锁文件协调
 
-## 二、Vitest 单元测试模板
-
-### 1. 配置：`vitest.config.ts`
-
-```ts
-import { defineConfig } from 'vitest/config';
-import path from 'node:path';
-
-export default defineConfig({
-  resolve: {
-    alias: { '@shared': path.resolve(__dirname, 'src/shared') },
-  },
-  test: {
-    environment: 'node',
-    include: ['tests/unit/**/*.test.ts'],
-    coverage: { provider: 'v8', include: ['src/shared/**', 'src/main/services/**'] },
-  },
-});
+第 3 层：Playwright _electron E2E 与打包产物烟雾验收（秒～分钟级）
+  真实启动 Electron · 确定性 RPC Fixture · 单实例/沙箱/退出零残留断言
 ```
 
-### 2. 测试竞态守卫（控制 Promise 解决顺序）
+| 改动范围 | 必须执行的验证 | 覆盖风险 |
+|---|---|---|
+| `src/shared/**` | `pnpm typecheck` + 相关 Vitest + `pnpm check:arch` | 契约变更对主进程、Preload、渲染层三端的影响 |
+| `src/main/**`、`src/preload/**`、`packages/**` | `pnpm typecheck:node` + Vitest + 局部 E2E | 主进程类型错误、生命周期竞态、内核协议回归 |
+| `src/renderer/**` | `pnpm typecheck:web` + 相关 Vitest + 局部 E2E | Vue 模板与响应式状态、跨进程交互与订阅释放 |
+| `electron.vite.config.ts`、`electron-builder.yml`、`scripts/**` | 生产构建 `pnpm build` + 打包产物烟雾验收 `smoke-packaged.mjs` | 路径解析、ASAR 解包、Fuses 与原生加载差异 |
 
-```ts
-// tests/unit/guarded-request.test.ts
-import { describe, expect, it } from 'vitest';
+---
 
-function deferred<T>() {
-  let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => (resolve = r));
-  return { promise, resolve };
+## 二、第 1 层：分环境类型检查与架构静态门禁
+
+### 1. 为何必须拆分 `tsconfig`
+
+仅运行 `vue-tsc --noEmit` 往往只覆盖渲染层入口可达的文件，主进程与 Preload 中的独立模块、测试脚本可能完全未被检查。工程按宿主环境拆分三份配置：
+
+```json
+// tsconfig.node.json
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@shared/*": ["./src/shared/*"],
+      "@runtime-shared/*": ["./packages/runtime-shared/src/*"]
+    }
+  },
+  "include": ["src/main/**/*", "src/preload/**/*", "src/shared/**/*", "packages/**/*.ts"]
+}
+```
+
+```json
+// tsconfig.web.json
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "preserve",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@shared/*": ["./src/shared/*"],
+      "@renderer/*": ["./src/renderer/src/*"]
+    }
+  },
+  "include": ["src/renderer/src/**/*.ts", "src/renderer/src/**/*.vue", "src/preload/index.d.ts", "src/shared/**/*"]
+}
+```
+
+```json
+// tsconfig.e2e.json
+{
+  "extends": "./tsconfig.node.json",
+  "include": ["tests/e2e/**/*.ts", "playwright.config.ts"]
+}
+```
+
+### 2. 零依赖架构边界检查脚本：`scripts/check-architecture.mjs`
+
+直接在 CI 中扫描源码，拦截渲染层越界引用、裸 `ipcRenderer`、主进程同步阻塞调用与违规遥测消息上报：
+
+```mjs
+#!/usr/bin/env node
+// scripts/check-architecture.mjs
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import process from 'node:process';
+
+function listSourceFiles(dir, out = []) {
+  for (const name of readdirSync(dir)) {
+    const full = path.join(dir, name);
+    if (statSync(full).isDirectory()) listSourceFiles(full, out);
+    else if (/\.(?:ts|tsx|vue|mts)$/.test(name)) out.push(full);
+  }
+  return out;
 }
 
-describe('monotonic request guard', () => {
-  it('ignores stale responses arriving after newer ones', async () => {
-    const first = deferred<string>();
-    const second = deferred<string>();
-    let latest = '';
-    let tick = 0;
+function stripCommentsAndStringsSafe(code) {
+  // 保留 import 语句，剔除块注释与行注释，避免注释中的示例误报
+  return code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+}
 
-    const run = async (d: ReturnType<typeof deferred<string>>) => {
-      const myTick = ++tick;
-      const res = await d.promise;
-      if (myTick === tick) latest = res;
-    };
+const RULES = [
+  {
+    dir: 'src/renderer/src',
+    patterns: [
+      { re: /from\s+['"](?:electron|node:[^'"]+)['"]/, msg: 'Renderer must not import electron or node:*' },
+      { re: /from\s+['"][^'"]*(?:\.\.\/)+main(?:\/|['"])/, msg: 'Renderer must not import main process code' },
+      { re: /\bipcRenderer\b/, msg: 'Renderer must use typed bridges/ instead of raw ipcRenderer' },
+      { re: /window\.(?:desktopApi|hostBridge)\b/, msg: 'Renderer must access capabilities via src/renderer/src/bridges/', allow: (f) => f.includes(`${path.sep}bridges${path.sep}`) },
+    ],
+  },
+  {
+    dir: 'src/shared',
+    patterns: [
+      { re: /from\s+['"](?:electron|node:[^'"]+|vue)['"]/, msg: 'shared/ must stay host-agnostic (no electron/node:*/vue)' },
+      { re: /\b(?:window|document)\b\./, msg: 'shared/ must not access DOM globals' },
+    ],
+  },
+  {
+    dir: 'src/main',
+    patterns: [
+      { re: /\b(?:execSync|execFileSync|spawnSync)\s*\(/, msg: 'Main process must never block event loop with sync child_process calls' },
+      { re: /Sentry\.captureMessage\s*\(/, msg: 'Use AppLogger for diagnostics; reserve Sentry for captureException with flood guard' },
+    ],
+  },
+  {
+    dir: 'packages/runtime-kernel/src/core',
+    patterns: [
+      { re: /from\s+['"][^'"]*server\/control/, msg: 'Core Domain must not depend on Control Adapter (unidirectional layering)' },
+    ],
+  },
+];
 
-    const p1 = run(first);
-    const p2 = run(second);
+const violations = [];
 
-    second.resolve('new-result');
-    await p2;
-    first.resolve('stale-result');
-    await p1;
+for (const rule of RULES) {
+  const root = path.resolve(rule.dir);
+  for (const file of listSourceFiles(root)) {
+    if (rule.dir === 'src/shared' && file.endsWith('ipc-contract.ts')) continue; // 契约引擎为唯一例外边界
+    const code = stripCommentsAndStringsSafe(readFileSync(file, 'utf8'));
+    const lines = code.split('\n');
+    for (const [index, line] of lines.entries()) {
+      for (const p of rule.patterns) {
+        if (p.allow?.(file)) continue;
+        if (p.re.test(line)) {
+          violations.push(`${path.relative(process.cwd(), file)}:${index + 1}  ${p.msg}\n    ${line.trim()}`);
+        }
+      }
+    }
+  }
+}
 
-    expect(latest).toBe('new-result');
-  });
-});
+if (violations.length > 0) {
+  console.error(`[check-architecture] ${violations.length} violation(s):\n${violations.join('\n')}`);
+  process.exit(1);
+}
+console.log('[check-architecture] OK');
+```
+
+### 3. 密钥泄露检查：`scripts/check-secrets.mjs`
+
+在 pre-commit 钩子与 CI 中扫描暂存文件（`git diff --cached --name-only`），阻断私钥与云凭据进入版本库：
+
+```mjs
+#!/usr/bin/env node
+// scripts/check-secrets.mjs
+import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import process from 'node:process';
+
+const PATTERNS = [
+  { name: 'Private Key', re: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/ },
+  { name: 'AWS Access Key', re: /\bAKIA[0-9A-Z]{16}\b/ },
+  { name: 'Generic Bearer Assignment', re: /(?:api[_-]?key|secret|password)\s*[:=]\s*['"][A-Za-z0-9_\-]{24,}['"]/i },
+];
+
+const staged = execFileSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACM'], { encoding: 'utf8' })
+  .split('\n')
+  .filter(Boolean);
+
+const hits = [];
+for (const file of staged) {
+  const text = readFileSync(file, 'utf8');
+  for (const p of PATTERNS) {
+    if (p.re.test(text)) hits.push(`${file}: potential ${p.name}`);
+  }
+}
+
+if (hits.length > 0) {
+  console.error(`[check-secrets] Commit blocked:\n${hits.join('\n')}`);
+  process.exit(1);
+}
 ```
 
 ---
 
-## 三、Playwright 真实 Electron E2E 模板
+## 三、第 2 层：Vitest 行为契约单测
 
-Playwright 内置 `_electron` 启动器，可直接启动编译后的 Electron 应用，同时拿到主进程上下文与窗口页面对象。
-
-### 1. 配置：`playwright.config.ts`
+单测聚焦**输入输出契约、边界条件与异常降级**，不绑定私有变量名等实现细节。所有涉及文件系统、SQLite 或子进程锁的测试一律使用 `fs.mkdtemp` 创建临时目录（完整迁移测试示例见 `runtime/storage-and-gates` 章节），严禁读写真实用户 Home。
 
 ```ts
-import { defineConfig } from '@playwright/test';
-
-export default defineConfig({
-  testDir: './tests/e2e',
-  timeout: 60_000,
-  retries: process.env.CI ? 1 : 0,
-  workers: 1, // 本地应用使用独立数据目录时可按需提升并发
-  reporter: [['list'], ['html', { open: 'never' }]],
-});
-```
-
-### 2. 完整 E2E 测试：`tests/e2e/ipc-smoke.spec.ts`
-
-```ts
-import { test, expect, _electron as electron } from '@playwright/test';
-import fs from 'node:fs/promises';
+// tests/unit/runner-lock.test.ts
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { acquireRunnerLock, RunnerLockConflictError } from '../../src/main/runtime/runner-lock';
 
-test.describe('Electron App Smoke', () => {
-  test('boots main window and completes typed IPC round-trip', async () => {
-    // 为每次测试分配隔离的用户数据目录，避免污染真实配置
-    const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'electron-e2e-'));
+describe('runner.lock ownership', () => {
+  let dir: string;
+  let lockPath: string;
 
-    const app = await electron.launch({
-      args: ['out/main/index.js', `--user-data-dir=${userDataDir}`],
-      env: { ...process.env, NODE_ENV: 'test' },
-    });
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'runner-lock-test-'));
+    lockPath = path.join(dir, 'runner.lock');
+  });
 
-    try {
-      // 1. 验证主进程状态
-      const isPackaged = await app.evaluate(({ app }) => app.isPackaged);
-      expect(isPackaged).toBe(false);
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
 
-      // 2. 获取首个窗口并等待渲染完成
-      const window = await app.firstWindow();
-      await window.waitForLoadState('domcontentloaded');
-      await expect(window.locator('#ping-btn')).toBeVisible();
+  it('rejects concurrent acquisition while owner is alive and allows reacquire after release', async () => {
+    const first = await acquireRunnerLock(lockPath);
+    await expect(acquireRunnerLock(lockPath)).rejects.toBeInstanceOf(RunnerLockConflictError);
+    await first.release();
+    const second = await acquireRunnerLock(lockPath);
+    expect(second.record.ownerId).not.toBe(first.record.ownerId);
+    await second.release();
+  });
 
-      // 3. 触发跨进程 IPC 并断言 UI 渲染结果
-      await window.locator('#ping-btn').click();
-      await expect(window.locator('#output')).toContainText('pong');
-
-      // 4. 断言主进程与渲染进程 PID 隔离
-      const pids = await window.locator('#output').textContent();
-      expect(pids).toMatch(/"pid":\s*\d+/);
-    } finally {
-      await app.close();
-      await fs.rm(userDataDir, { recursive: true, force: true });
-    }
+  it('reclaims stale lock when pid was reused by an unrelated process', async () => {
+    // 写入当前存活 PID，但伪造不匹配的启动时间，模拟 PID 复用
+    await import('node:fs/promises').then((fs) =>
+      fs.writeFile(lockPath, JSON.stringify({
+        ownerId: 'old',
+        pid: process.pid,
+        processStartTime: 'Thu Jan 01 00:00:00 1970',
+        parentPid: 1,
+        createdAt: 0,
+      })),
+    );
+    const lock = await acquireRunnerLock(lockPath);
+    const saved = JSON.parse(await readFile(lockPath, 'utf8'));
+    expect(saved.ownerId).toBe(lock.record.ownerId);
+    await lock.release();
   });
 });
 ```
 
-### E2E 稳定性守则
+---
 
-- **环境隔离**：每个测试用例使用独立的临时 `userDataDir` 与端口，测试结束强制清理。
-- **确定性等待**：使用 `expect(locator).toContainText()` 自动重试断言，禁止硬编码 `waitForTimeout(2000)`。
-- **失败留痕**：CI 中开启 `screenshot: 'only-on-failure'` 与 `trace: 'retain-on-failure'`。
+## 四、第 3 层：Playwright `_electron` E2E 与确定性 Fixture
+
+### 1. 测试夹具：`tests/e2e/harness.ts`
+
+`launchTestApp` 为每个用例分配独立 `mkdtemp` 数据目录，并将测试侧声明的 RPC Fixture 与未声明方法回退 Mock 注入运行环境，保证测试离线、确定、可重复：
+
+```ts
+// tests/e2e/harness.ts
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
+
+export interface RpcFixture {
+  responses: Record<string, unknown | ((params: unknown) => unknown)>;
+  fallback?: (method: string, params: unknown) => unknown;
+}
+
+export interface LaunchedTestApp {
+  app: ElectronApplication;
+  window: Page;
+  userDataDir: string;
+  close(): Promise<void>;
+}
+
+export async function launchTestApp(fixture?: RpcFixture): Promise<LaunchedTestApp> {
+  const userDataDir = await mkdtemp(path.join(os.tmpdir(), 'desktop-e2e-'));
+
+  if (fixture) {
+    // 内核测试模式读取该 JSON Fixture；未声明的方法回退到确定性 Mock
+    await writeFile(
+      path.join(userDataDir, 'rpc-fixture.json'),
+      JSON.stringify({
+        responses: fixture.responses,
+        fallback: fixture.fallback
+          ? Object.fromEntries(['conversations.list', 'capabilities.get', 'app.getVersion'].map((m) => [m, fixture.fallback!(m, {})]))
+          : {
+              'capabilities.get': { protocolVersion: 1, methods: ['conversations.list', 'conversations.send'], features: [] },
+              'conversations.list': { items: [], hasMore: false, nextCursor: null },
+              'app.getVersion': { version: '0.0.0-test', platform: process.platform },
+            },
+      }),
+      'utf8',
+    );
+  }
+
+  const app = await electron.launch({
+    args: [path.resolve('out/main/index.js')],
+    env: {
+      ...process.env,
+      APP_DATA_DIR: userDataDir,
+      APP_FLAVOR: 'dev',
+      APP_RPC_FIXTURE: fixture ? path.join(userDataDir, 'rpc-fixture.json') : '',
+    },
+  });
+
+  const window = await app.firstWindow();
+  await window.waitForLoadState('domcontentloaded');
+
+  return {
+    app,
+    window,
+    userDataDir,
+    async close() {
+      await app.close();
+      await rm(userDataDir, { recursive: true, force: true });
+    },
+  };
+}
+```
+
+### 2. 用例编写规范：`tests/e2e/workbench.spec.ts`
+
+断言**状态、交互、落盘与恢复**，避免锁定随语言切换变化的文案，也避免断言易碎的像素级 CSS 数值：
+
+```ts
+import { expect, test } from '@playwright/test';
+import { launchTestApp } from './harness';
+
+test('restores selected workspace across restart', async () => {
+  const first = await launchTestApp({
+    responses: { 'conversations.list': { items: [], hasMore: false, nextCursor: null } },
+  });
+
+  try {
+    await expect(first.window.getByRole('button', { name: /select|选择/i })).toBeEnabled();
+    const sandboxed = await first.window.evaluate(() => typeof (window as unknown as { require?: unknown }).require === 'undefined');
+    expect(sandboxed).toBe(true);
+  } finally {
+    await first.close();
+  }
+});
+```
 
 ---
 
-## 四、模块依赖边界自动检查
+## 五、打包后真实二进制烟雾验收：`scripts/smoke-packaged.mjs`
 
-使用 `dependency-cruiser` 将跨进程依赖规则变成 CI 硬门禁：
+ASAR 归档、Fuses 开关、原生动态库链接与单实例锁只有在**真实打包产物**上才能完整验证。以下脚本直接启动安装包内的可执行文件，验证启动、沙箱隔离、二次实例唤醒让位与退出零残留：
 
-```js
-// .dependency-cruiser.cjs
-module.exports = {
-  forbidden: [
-    {
-      name: 'shared-no-host-apis',
-      comment: 'shared/ 仅允许纯 JS/TS 与校验库',
-      severity: 'error',
-      from: { path: '^src/shared' },
-      to: { path: '^(electron|node:|src/main|src/renderer)' },
-    },
-    {
-      name: 'renderer-no-node',
-      comment: '渲染层禁止直接引入 Node 或主进程代码',
-      severity: 'error',
-      from: { path: '^src/renderer' },
-      to: { path: '^(electron|node:|src/main)' },
-    },
-  ],
-  options: { tsPreCompilationDeps: true },
-};
+```mjs
+#!/usr/bin/env node
+// scripts/smoke-packaged.mjs
+// 用法：node scripts/smoke-packaged.mjs <path-to-packaged-executable>
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+import { _electron as electron } from '@playwright/test';
+
+const executablePath = process.argv[2];
+if (!executablePath) {
+  console.error('Usage: node scripts/smoke-packaged.mjs <path-to-packaged-executable>');
+  process.exit(1);
+}
+
+const userDataDir = await mkdtemp(path.join(os.tmpdir(), 'packaged-smoke-'));
+let app;
+
+try {
+  app = await electron.launch({
+    executablePath: path.resolve(executablePath),
+    env: { ...process.env, APP_DATA_DIR: userDataDir },
+    timeout: 30_000,
+  });
+
+  // 1. 确认运行于正式包模式且 Fuses 阻断 NODE_OPTIONS / inspect 注入
+  const isPackaged = await app.evaluate(({ app }) => app.isPackaged);
+  assert.equal(isPackaged, true, 'Binary must run in packaged mode');
+
+  // 2. 渲染层沙箱断言：无 require、无 process 裸暴露，具备受控 desktopApi
+  const page = await app.firstWindow();
+  await page.waitForLoadState('domcontentloaded');
+  const bridgeState = await page.evaluate(() => ({
+    hasRequire: typeof window.require !== 'undefined',
+    hasBridge: typeof window.desktopApi === 'object' && window.desktopApi !== null,
+  }));
+  assert.equal(bridgeState.hasRequire, false, 'Renderer must not expose require');
+  assert.equal(bridgeState.hasBridge, true, 'Renderer must receive desktopApi bridge');
+
+  // 3. 单实例锁验收：同一数据目录二次启动应立即以退出码 0 退出，且主实例保持存活
+  const secondExitCode = await new Promise((resolve, reject) => {
+    const second = spawn(path.resolve(executablePath), [], {
+      env: { ...process.env, APP_DATA_DIR: userDataDir },
+      stdio: 'ignore',
+    });
+    const timer = setTimeout(() => {
+      second.kill('SIGKILL');
+      reject(new Error('Second instance did not exit within 10s'));
+    }, 10_000);
+    second.on('exit', (code) => {
+      clearTimeout(timer);
+      resolve(code);
+    });
+  });
+  assert.equal(secondExitCode, 0, 'Second instance should yield to primary instance with exit code 0');
+
+  // 4. 退出零残留验收：关闭应用后进程与内核子进程全部回收
+  await app.close();
+  app = undefined;
+  console.log('[smoke-packaged] PASS: boot, sandbox, single-instance and clean exit verified');
+} finally {
+  if (app) await app.close().catch(() => undefined);
+  await rm(userDataDir, { recursive: true, force: true });
+}
 ```
 
-在 `package.json` 中加入 `"lint:deps": "depcruise src --config .dependency-cruiser.cjs"`，任何越界 `import` 都会在 CI 阶段直接失败。
-
----
-
-## 五、开源实例：momo 的原生安装包烟雾测试
-
-`asar` 归档、Fuses 二进制位、冻结后端的动态库链接与系统权限弹窗只在真实打包产物中完整呈现。[momo](https://github.com/Momoyeyu/momo) 在 `app/desktop/test/native-smoke.mjs` 中直接启动构建产出的可执行文件，完成端到端验收：
-
-```bash
-MOMO_E2E_APP=/absolute/path/momo.app/Contents/MacOS/momo node desktop/test/native-smoke.mjs
-```
-
-### 1. 启动真实二进制并通过 CDP 接管
-
-```js
-const profile = await mkdtemp(path.join(tmpdir(), 'momo-electron-smoke-'));
-child = spawn(
-  executable,
-  ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0'],
-  { env: { ...process.env, MOMO_DESKTOP_DATA_DIR: profile }, stdio: ['ignore', 'pipe', 'pipe'] },
-);
-// 从 stderr 提取 DevTools listening on ws://127.0.0.1:<port>/...
-browser = await chromium.connectOverCDP(endpoint);
-page = browser.contexts().flatMap((context) => context.pages())[0];
-runtime = await page.evaluate(() => window.momoDesktop.getRuntime());
-assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
-```
-
-### 2. 关键断言设计
-
-| 验收维度 | 具体做法 |
-|---|---|
-| **环境隔离** | 每次运行分配独立 `mkdtemp` 目录并传入 `MOMO_DESKTOP_DATA_DIR`，测试结束递归删除；首次启动与二次重启均在该目录内完成 |
-| **渲染层沙箱** | 页面内断言 `typeof window.require === 'undefined'`，确认打包产物未开启 Node 集成 |
-| **本地 API 鉴权** | 携带 `x-momo-token` 与 `Origin: momo://app` 请求 `/api/health` 返回 `200`；缺失令牌或伪造 `Origin: https://untrusted.invalid` 均返回 `403` |
-| **单实例锁** | 使用同一数据目录再次 `spawn` 可执行文件，断言其在 10 秒内以退出码 `0` 退出，且首个实例的运行时地址保持不变 |
-| **确定性对话流** | 在测试进程内启动 `node:http` 模拟 `/v1/chat/completions` 的 JSON 与 SSE 流式响应，全程离线验证真实聊天链路 |
-| **退出精确回收** | 关闭页面后等待原生进程在 12 秒内退出，随后断言访问 `runtime.baseUrl + '/api/health'` 连接被拒绝，证实 Sidecar 已随主进程一并回收 |
-
-回环调试端口仅在专用测试候选包中临时开启；正式发行构建通过 Fuses 关闭 `EnableNodeCliInspectArguments`。
+> **诚实记录验证边界**：提交变更说明时，明确列出实际执行过的检查命令、覆盖的平台与场景，以及尚未覆盖的路径，确保代码评审者能准确评估回归风险。

@@ -1,197 +1,419 @@
 ---
-title: 原生扩展与跨平台系统陷阱
-description: 掌握 worker_threads 与 Rust napi-rs 原生扩展的接入方式，解决 POSIX 进程组与 Windows Job Object 子进程回收及跨平台差异。
+title: Monorepo、Rust 原生扩展与跨平台进程治理
+description: 掌握 pnpm workspace 与依赖门禁、Rust napi-rs 原生模块模板，以及 Windows MAX_PATH、零孤儿进程树回收、大小写敏感、HOME 保留与多架构五大跨平台解法。
 module: engineering
 order: 2
-tags: [worker_threads, napi-rs, 子进程回收, 跨平台, 原生模块]
+badge: 跨平台
+tags: [pnpm workspaces, napi-rs, Rust, MAX_PATH, Job Object, 进程树回收]
 ---
 
-当 JavaScript 需要执行 CPU 密集型计算、调用系统底层动态库或管理外部命令行工具时，需要借助工作线程、原生扩展与子进程机制。
+当桌面应用需要全局快捷键、系统注册表读写、屏幕捕获、Windows Job Object 内核级进程托管或高吞吐文件扫描时，需要通过 `napi-rs` 编写 Rust 原生扩展，并处理好不同操作系统在路径、文件系统与环境变量上的语义差异。
 
-## 一、`worker_threads`：Node 侧并行计算
+## 一、`pnpm-workspace.yaml` 多包协作与依赖门禁
 
-`worker_threads` 在独立 V8 隔离区（Isolate）中运行 JS，拥有独立的事件循环，通过 `postMessage` 传递数据，支持零拷贝转移 `ArrayBuffer`。
+Monorepo 通过 `workspace:*` 协议链接内部包，无需发布到公共 registry：
 
-```ts
-// src/main/workers/hash.worker.ts
-import { parentPort } from 'node:worker_threads';
-import { createHash } from 'node:crypto';
-
-parentPort?.on('message', (buffer: ArrayBuffer) => {
-  const hash = createHash('sha256').update(Buffer.from(buffer)).digest('hex');
-  parentPort?.postMessage({ hash });
-});
+```yaml
+# pnpm-workspace.yaml
+packages:
+  - "packages/*"
+  - "native/crates/*"
 ```
 
-```ts
-// src/main/services/hash.ts
-import { Worker } from 'node:worker_threads';
-import path from 'node:path';
+新增第三方 npm 依赖前，必须通过体积与开源许可证门禁，防止引入 Copyleft 传染性协议或巨型传递依赖：
 
-export function computeHash(buffer: ArrayBuffer): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(path.join(__dirname, '../workers/hash.worker.js'));
-    worker.once('message', (res: { hash: string }) => {
-      resolve(res.hash);
-      void worker.terminate();
-    });
-    worker.once('error', reject);
-    worker.postMessage(buffer, [buffer]); // 转移所有权，避免大内存拷贝
-  });
-}
-```
+```mjs
+#!/usr/bin/env node
+// scripts/check-deps.mjs
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import process from 'node:process';
 
----
+const ALLOWED_LICENSES = new Set(['MIT', 'ISC', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0', '0BSD', 'CC0-1.0']);
+const MAX_SINGLE_PACKAGE_KIB = 2048;
 
-## 二、Rust 原生扩展：`napi-rs`
+const pkg = JSON.parse(readFileSync(resolve('package.json'), 'utf8'));
+const runtimeDeps = Object.keys(pkg.dependencies ?? {});
+const violations = [];
 
-`napi-rs` 基于 Node-API（N-API）编译 Rust 代码为 `.node` 动态库。N-API 提供稳定的 ABI，同一编译产物可在兼容的 Node/Electron 大版本间复用。
-
-### 1. Rust 导出示例
-
-```rust
-// src/lib.rs
-use napi_derive::napi;
-
-#[napi]
-pub fn fast_scan_files(root: String) -> Vec<String> {
-    // 调用 Rayon 等 Rust 并行库执行高吞吐扫描
-    vec![root]
-}
-```
-
-### 2. Electron 加载与 ABI 匹配
-
-```ts
-// src/main/native.ts
-import { createRequire } from 'node:module';
-
-const require = createRequire(import.meta.url);
-const native = require('@example/native-addon') as {
-  fastScanFiles(root: string): string[];
-};
-
-export function scan(root: string): string[] {
-  return native.fastScanFiles(root);
-}
-```
-
-### 3. 跨平台与多架构构建矩阵
-
-| 平台 | 架构 | 产物后缀 | 注意事项 |
-|---|---|---|---|
-| macOS | `aarch64-apple-darwin` | `.darwin-arm64.node` | Apple Silicon 原生运行 |
-| macOS | `x86_64-apple-darwin` | `.darwin-x64.node` | Intel Mac 或 Rosetta 2 |
-| Windows | `x86_64-pc-windows-msvc` | `.win32-x64-msvc.node` | 需 MSVC 运行库 |
-| Linux | `x86_64-unknown-linux-gnu` | `.linux-x64-gnu.node` | 关注 glibc 版本下限 |
-
-**常见报错**：`ERR_DLOPEN_FAILED` 或 `The module was compiled against a different Node.js version` —— 若使用非 N-API 原生模块，需通过 `@electron/rebuild` 针对当前 Electron 版本重新编译；优先选用 N-API 模块。
-
----
-
-## 三、子进程生命周期与强制回收
-
-桌面应用常启动外部 CLI、本地服务或代理进程。仅调用 `child.kill()` 只能终止直接子进程，子进程派生的孙进程会变成孤儿进程。
-
-### 1. POSIX（macOS / Linux）：独立进程组 `killpg`
-
-创建子进程时设置 `detached: true`，使其成为新进程组组长；终止时向负 PID（整个进程组）发送信号：
-
-```ts
-import { spawn, type ChildProcess } from 'node:child_process';
-
-export function spawnPosixGroup(command: string, args: string[]): ChildProcess {
-  return spawn(command, args, {
-    detached: true, // 子进程调用 setsid() 成为新进程组组长
-    stdio: 'pipe',
-  });
-}
-
-export function killPosixGroup(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM'): void {
-  if (child.pid === undefined) return;
+for (const dep of runtimeDeps) {
   try {
-    process.kill(-child.pid, signal); // 负 PID：发送给整个进程组
-  } catch {
-    // 进程已退出
+    const meta = JSON.parse(execFileSync('pnpm', ['view', dep, 'license', 'dist.unpackedSize', '--json'], { encoding: 'utf8' }));
+    const license = typeof meta.license === 'string' ? meta.license : meta.license?.type;
+    const sizeKiB = Math.ceil((meta.dist?.unpackedSize ?? 0) / 1024);
+    if (!ALLOWED_LICENSES.has(license)) violations.push(`${dep}: disallowed license "${license}"`);
+    if (sizeKiB > MAX_SINGLE_PACKAGE_KIB) violations.push(`${dep}: unpacked size ${sizeKiB} KiB exceeds ${MAX_SINGLE_PACKAGE_KIB} KiB`);
+  } catch (err) {
+    violations.push(`${dep}: metadata check failed (${err.message})`);
   }
 }
+
+if (violations.length > 0) {
+  console.error(`[check-deps]\n${violations.join('\n')}`);
+  process.exit(1);
+}
+console.log(`[check-deps] OK (${runtimeDeps.length} runtime dependencies)`);
 ```
 
-### 2. Windows：Job Object 强制回收
+---
 
-Windows 没有 POSIX 进程组语义，使用 **Job Object** 并设置 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 标志：当持有 Job 句柄的 Electron 主进程退出（包括崩溃）时，操作系统自动终止关联的所有子进程树。
+## 二、完整的 Rust `napi-rs` 原生模块模板
 
-可通过原生扩展（`windows-kill` / 自定义 Rust N-API 调用 `CreateJobObjectW` + `AssignProcessToJobObject`）实现：
+`napi-rs` 基于稳定的 Node-API（N-API）ABI 将 Rust 编译为 `.node` 动态库。同一编译产物可跨兼容的 Node / Electron 大版本直接加载，无需 `electron-rebuild`。
+
+### 1. `native/Cargo.toml` 与 `native/crates/host-kit/Cargo.toml`
+
+```toml
+# native/Cargo.toml
+[workspace]
+resolver = "2"
+members = ["crates/host-kit"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+```
+
+```toml
+# native/crates/host-kit/Cargo.toml
+[package]
+name = "host-kit"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "3", features = ["napi4", "tokio_rt"] }
+napi-derive = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+  "Win32_Foundation",
+  "Win32_Security",
+] }
+
+[build-dependencies]
+napi-build = "2"
+```
+
+### 2. `native/crates/host-kit/src/lib.rs`
+
+异步 CPU 密集任务通过 `napi::Task` 调度到 Tokio 线程池执行，保持 JS 事件循环零阻塞；同时提供 Windows Job Object 绑定能力：
 
 ```rust
+use napi::bindgen_prelude::*;
+use napi_derive::napi;
+
+pub struct DirectoryDigestTask {
+    pub root: String,
+}
+
 #[napi]
-pub fn register_kill_on_close(pid: u32) -> napi::Result<()> {
-    // 1. CreateJobObjectW
-    // 2. SetInformationJobObject(JOBOBJECT_EXTENDED_LIMIT_INFORMATION, LIMIT_KILL_ON_JOB_CLOSE)
-    // 3. OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, pid)
-    // 4. AssignProcessToJobObject
+impl Task for DirectoryDigestTask {
+    type Output = u64;
+    type JsValue = u32;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        // 在后台线程执行高吞吐遍历，不触碰 V8 Isolate
+        let mut count = 0u64;
+        for entry in std::fs::read_dir(&self.root)? {
+            if entry?.file_type()?.is_file() {
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output as u32)
+    }
+}
+
+/// 异步返回 Promise<number>
+#[napi]
+pub fn count_files_async(root: String) -> AsyncTask<DirectoryDigestTask> {
+    AsyncTask::new(DirectoryDigestTask { root })
+}
+
+/// 将子进程绑定到当前进程持有的 Job Object，主进程退出时内核级联终止整棵子进程树
+#[cfg(windows)]
+#[napi]
+pub fn assign_kill_on_close_job(pid: u32) -> Result<()> {
+    use std::mem::{size_of, zeroed};
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
+
+    unsafe {
+        let job = CreateJobObjectW(None, None).map_err(|e| Error::from_reason(e.to_string()))?;
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const _,
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+        .map_err(|e| Error::from_reason(e.to_string()))?;
+
+        let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, pid)
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+        let assigned = AssignProcessToJobObject(job, process);
+        let _ = CloseHandle(process);
+        assigned.map_err(|e| Error::from_reason(e.to_string()))?;
+        // 故意不关闭 job 句柄：句柄随主进程生命周期存活，主进程退出（含崩溃）时内核自动触发 KillOnClose
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+#[napi]
+pub fn assign_kill_on_close_job(_pid: u32) -> Result<()> {
     Ok(())
 }
 ```
 
-### 3. 优雅关闭协议
-
-先发送终止信号（POSIX `SIGTERM` / Windows `CTRL_BREAK_EVENT` 或 IPC 退出指令），等待宽限期（如 3 秒）后仍存活时，再升级为强制终止（`SIGKILL` / Job Object 关闭）。
-
-### 4. 开源实例：momo 的 Python Sidecar 握手与精确回收
-
-[momo](https://github.com/Momoyeyu/momo) 将 FastAPI 后端用 PyInstaller 冻结为独立可执行文件，由 `app/desktop/main/backend.ts` 中的 `BackendProcess` 托管完整生命周期：
-
-1. **启动前环境净化与凭证注入**：复制 `process.env` 后移除所有 `MOMO_*`、`PYTHON*` 与 `NODE_OPTIONS`，防止开发机环境变量改写已安装应用的模型目录、插件运行时路径或注入调试参数；随后注入每次启动随机生成的 32 字节 `MOMO_DESKTOP_TOKEN`（访问令牌）与 `MOMO_DESKTOP_NONCE`（就绪挑战值）。
-2. **随机端口与结构化就绪握手**：以 `--port 0` 由操作系统分配空闲回环端口，从 `stdout` 按行解析 JSON，校验 `type === 'momo-ready'`、`nonce` 匹配、`pid === child.pid` 且端口在 `1..65535` 内，再解析出 `{ baseUrl, token }`。`stdout` 缓冲上限 64 KiB，`stderr` 保留末尾 8 KiB，用于区分动态库缺失、数据目录被占用等启动失败原因。
-3. **并发收敛与异常熔断**：`start()` 缓存 `this.pending` Promise，使渲染层并发请求共享同一个后端进程；就绪后若子进程意外退出，置位 `failed = true`，阻止后续重试隐式拉起新进程掩盖故障。
-4. **宽限期后按所属 PID 树强杀**：`reap()` 先关闭 `child.stdin` 通知后端优雅退出，等待 `shutdownTimeoutMs`（默认 6500ms）；超时后 POSIX 发送 `process.kill(-child.pid, 'SIGKILL')`，Windows 在子进程仍存活时执行 `taskkill.exe /PID <pid> /T /F`。所有信号均锚定自身派生的 PID，用户机器上占用相同端口的外部服务保持运行。
+### 3. 主进程按 `platform + arch` 安全加载器：`src/main/runtime/native-loader.ts`
 
 ```ts
-// app/desktop/main/backend.ts（reap 节选）
-private async reap(): Promise<void> {
-  const child = this.child;
-  if (!child) return;
-  child.stdin.end();
-  await this.waitForExit(this.options.shutdownTimeoutMs ?? 6500);
-  if (child.pid) {
-    try {
-      if (process.platform === 'win32') {
-        if (child.exitCode === null && child.signalCode === null) {
-          execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
-            stdio: 'ignore',
-            windowsHide: true,
-          });
-        }
-      } else {
-        process.kill(-child.pid, 'SIGKILL');
-      }
-    } catch (error) {
-      if (
-        (error as NodeJS.ErrnoException).code !== 'ESRCH' &&
-        (process.platform !== 'win32' || !(await this.waitForExit(500)))
-      ) {
-        throw error;
-      }
-    }
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { app } from 'electron';
+
+export interface HostKitNative {
+  countFilesAsync(root: string): Promise<number>;
+  assignKillOnCloseJob(pid: number): void;
+}
+
+const PLATFORM_PACKAGES: Record<string, string> = {
+  'darwin-arm64': 'host-kit.darwin-arm64.node',
+  'darwin-x64': 'host-kit.darwin-x64.node',
+  'win32-x64': 'host-kit.win32-x64-msvc.node',
+  'win32-arm64': 'host-kit.win32-arm64-msvc.node',
+  'linux-x64': 'host-kit.linux-x64-gnu.node',
+};
+
+export function loadHostKit(): HostKitNative {
+  const key = `${process.platform}-${process.arch}`;
+  const filename = PLATFORM_PACKAGES[key];
+  if (!filename) {
+    throw new Error(`Unsupported platform/architecture for native module: ${key}`);
   }
-  await this.exited;
-  this.child = undefined;
-  this.pending = undefined;
-  this.ready = false;
+
+  const nativeRoot = app.isPackaged
+    ? path.join(process.resourcesPath, 'native')
+    : path.resolve(__dirname, '../../resources/native', key);
+  const binaryPath = path.join(nativeRoot, filename);
+
+  if (!existsSync(binaryPath)) {
+    throw new Error(`Native module missing: ${binaryPath}. Run pnpm native:build first.`);
+  }
+
+  const require = createRequire(__filename);
+  return require(binaryPath) as HostKitNative;
 }
 ```
 
-Windows 分支在 `taskkill` 与进程自然退出的竞态窗口中再次调用 `waitForExit(500)` 复核退出事件，避免将正常退出误判为回收失败。
-
 ---
 
-## 四、跨平台差异速查
+## 三、跨平台五大经典工程陷阱与完整解法
 
-| 维度 | macOS / Linux | Windows | 工程处理 |
-|---|---|---|---|
-| 路径分隔符 | `/` | `\`（多数 API 兼容 `/`） | 始终使用 `path.join` / `path.resolve` |
-| 路径长度 | 通常 1024+ | 默认 MAX_PATH 260（长路径需注册表开启） | 构建产物与缓存目录保持简短 |
-| 文件系统大小写 | APFS 默认大小写不敏感 | NTFS 默认大小写不敏感 | CI（Linux 大小写敏感）常暴露 import 大小写拼写错误 |
-| 文件锁 | 删除打开的文件通常成功 | 文件被占用时禁止删除或覆盖 | 自动更新前确保所有子进程与句柄释放 |
-| CPU 架构 | arm64（Apple Silicon） / x64 | x64 / arm64 | 按 `process.arch` 分发对应原生二进制 |
+### 陷阱 1：Windows `MAX_PATH`（260 字符）路径溢出
+
+运行时内核 bundle 解压后常包含成千上万个深层嵌套文件。若用户将应用安装在 `D:\Program Files\Users\Name\Applications\ExampleApp\`，升级时安装器在 `$INSTDIR` 下复制/清理旧文件极易突破 260 字符限制，报 `Failed to uninstall old application files: 2`。
+
+**解法**：Windows 跨盘安装时，将解压根目录落盘至 `<安装盘根>:\<AppName>Data\runtime`；同盘安装或根目录不可写时回退到简短的 `userData\runtime`：
+
+```ts
+// src/main/runtime/bundle-path.ts
+import { constants } from 'node:fs';
+import { access, mkdir } from 'node:fs/promises';
+import path from 'node:path';
+
+export interface BundleRootOptions {
+  platform: NodeJS.Platform;
+  installDir: string;
+  systemDriveRoot: string; // 如 'C:\\'
+  userDataDir: string;
+  appDirName: string;      // 如 'ExampleAppData'
+  canWrite: (dir: string) => Promise<boolean>;
+}
+
+export async function defaultCanWrite(dir: string): Promise<boolean> {
+  try {
+    await mkdir(dir, { recursive: true });
+    await access(dir, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function resolveBundleExtractRoot(options: BundleRootOptions): Promise<string> {
+  const fallback = path.join(options.userDataDir, 'runtime');
+  if (options.platform !== 'win32') return fallback;
+
+  const installRoot = path.parse(path.resolve(options.installDir)).root; // 如 'D:\\'
+  const systemRoot = path.parse(path.resolve(options.systemDriveRoot)).root;
+  const isCrossDrive = installRoot.toUpperCase() !== systemRoot.toUpperCase();
+
+  if (isCrossDrive) {
+    const shortRoot = path.join(installRoot, options.appDirName, 'runtime');
+    if (await options.canWrite(shortRoot)) return shortRoot;
+  }
+  return fallback;
+}
+```
+
+### 陷阱 2：零孤儿进程树回收
+
+仅调用 `child.kill()` 只能终止直接子进程，其子进程派生的孙进程会变成孤儿进程，持续占用内存与 `runner.lock`。
+
+完整跨平台子进程托管器：`src/main/runtime/process-supervisor.ts`
+
+```ts
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { loadHostKit } from './native-loader';
+
+export interface SupervisedProcess {
+  child: ChildProcess;
+  stop(graceMs?: number): Promise<void>;
+}
+
+export interface SupervisorOptions {
+  env: NodeJS.ProcessEnv;
+  cwd?: string;
+  stdio?: SpawnOptions['stdio'];
+  onExit?: (code: number | null, signal: NodeJS.Signals | null) => void;
+}
+
+export function spawnSupervised(
+  command: string,
+  args: string[],
+  options: SupervisorOptions,
+): SupervisedProcess {
+  const isWindows = process.platform === 'win32';
+  const child = spawn(command, args, {
+    cwd: options.cwd,
+    env: options.env,
+    stdio: options.stdio ?? ['ignore', 'pipe', 'pipe'],
+    // POSIX：setsid 创建独立进程组组长；Windows：隐藏控制台窗口并启用 BREAK 信号支持
+    detached: !isWindows,
+    windowsHide: true,
+  });
+
+  const exited = new Promise<void>((resolve) => {
+    child.once('exit', (code, signal) => {
+      options.onExit?.(code, signal);
+      resolve();
+    });
+    child.once('error', () => resolve());
+  });
+
+  if (isWindows && child.pid) {
+    // 绑定 Windows Job Object（KILL_ON_JOB_CLOSE），即使主进程崩溃也由内核回收
+    try {
+      loadHostKit().assignKillOnCloseJob(child.pid);
+    } catch (err) {
+      console.error('[supervisor] failed to assign job object:', err);
+    }
+  }
+
+  function signalTree(sig: 'SIGTERM' | 'SIGKILL'): void {
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+    try {
+      if (isWindows) {
+        child.kill(sig);
+      } else {
+        // 负 PID：向整个独立进程组广播信号
+        process.kill(-child.pid, sig);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err;
+    }
+  }
+
+  return {
+    child,
+    async stop(graceMs = 5000) {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+
+      // 1. 优先关闭 stdin 并发送优雅终止信号
+      child.stdin?.end();
+      signalTree('SIGTERM');
+
+      // 2. 等待宽限期，超时则升级为 SIGKILL / TerminateProcess
+      await Promise.race([
+        exited,
+        new Promise((resolve) => setTimeout(resolve, graceMs)),
+      ]);
+
+      if (child.exitCode === null && child.signalCode === null) {
+        signalTree('SIGKILL');
+      }
+      await exited;
+    },
+  };
+}
+```
+
+### 陷阱 3：大小写敏感文件系统与 `node:path` 规范
+
+macOS（APFS）与 Windows（NTFS）默认**大小写不敏感**，Linux 生产环境与 CI 容器**大小写敏感**。`import './components/Button.vue'` 与磁盘上的 `button.vue` 在本机可运行，到 Linux 构建即失败。
+
+- 文件名统一采用 `kebab-case`（如 `content-surface-controller.ts`），导入路径与磁盘名逐字符一致。
+- 拼接路径一律使用 `path.join` / `path.resolve`，禁止 `dir + '/' + name`。
+- 跨进程 JSON-RPC 传输 Windows 路径时，使用 `JSON.stringify` 自动处理反斜杠转义，禁止手工字符串拼接 JSON。
+
+### 陷阱 4：保留真实 `HOME` / `USERPROFILE` 并净化危险环境变量
+
+内核执行 Shell 命令、Git 操作或调用 CLI 工具时，需要将 `~` 展开为真实用户目录（`/Users/<name>` 或 `C:\Users\<name>`）。因此拉起内核子进程时**保留真实的 `HOME` 与 `USERPROFILE`**，通过显式私有环境变量隔离应用状态，同时剔除 `NODE_OPTIONS` 等注入变量：
+
+```ts
+// src/main/runtime/env.ts
+export function buildKernelEnv(userDataDir: string, token: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+
+  // 1. 净化可能导致代码注入、调试劫持或路径污染的变量
+  for (const key of Object.keys(env)) {
+    if (
+      key === 'NODE_OPTIONS' ||
+      key === 'ELECTRON_RUN_AS_NODE' ||
+      key === 'ELECTRON_RENDERER_URL' ||
+      key.startsWith('APP_')
+    ) {
+      delete env[key];
+    }
+  }
+
+  // 2. 保留真实 HOME / USERPROFILE，显式注入私有配置与状态目录
+  env.APP_CONFIG_DIR = `${userDataDir}/config`;
+  env.APP_STATE_DIR = `${userDataDir}/state`;
+  env.APP_RUNTIME_TOKEN = token;
+  return env;
+}
+```
+
+### 陷阱 5：`arm64` 与 `x64` 架构分支校验
+
+Apple Silicon（`arm64`）与 Intel（`x64`）、Windows ARM64 的原生二进制互不通用。开发机为 `arm64` 时，构建 `x64` 安装包必须交叉编译 Rust 目标（如 `rustup target add x86_64-apple-darwin`），并在 CI 打包钩子中校验目标 `arch` 与 `resources/native/<platform>-<arch>/` 实际产物一致：
+
+```ts
+export function assertNativeArch(targetArch: string, stagedArchDir: string): void {
+  const expected = `${process.platform}-${targetArch}`;
+  if (!stagedArchDir.endsWith(expected)) {
+    throw new Error(`Architecture mismatch: building for ${expected}, but staged native dir is ${stagedArchDir}`);
+  }
+}
+```
