@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="440" viewBox="0 0 960 440" role="img" aria-labelledby="title desc">
+<title id="title">有界内存读取：全量加载 vs 流式按行与 Keyset 游标分页</title>
+<desc id="desc">左侧展示对 GB 级会话日志调用 fs.readFile 或 SQL OFFSET 深分页，堆内存随历史体积线性增长直至 OOM。右侧展示按行流式读取与复合排序键 Keyset 游标分页，取满 pageSize + 1 条立即停止，堆内存保持恒定。</desc>
+<style>
+:root{--paper:#fcfcfa;--panel:#f2f5f9;--soft:#edf1f6;--card:#ffffff;--ink:#23303e;--muted:#5c6c7d;--line:#68788a;--edge:#cfd9e3;--blue:#dceafa;--blue-ink:#245999;--purple:#e9e3f7;--purple-ink:#5f4696;--teal:#d7eee9;--teal-ink:#236c63;--green:#dff0e4;--green-ink:#2c6e49;--amber:#f7ebd6;--amber-ink:#8c5d1c;--rose:#f7dfe4;--rose-ink:#a33b49;--gray:#e9eef4}
+@media(prefers-color-scheme:dark){:root{--paper:#181d26;--panel:#202735;--soft:#252e3e;--card:#1c2330;--ink:#e6ecf4;--muted:#9fb0c3;--line:#8ea1b8;--edge:#374459;--blue:#1f3552;--blue-ink:#7cb6f7;--purple:#31294a;--purple-ink:#bda8f5;--teal:#1d3d3b;--teal-ink:#74d1c4;--green:#203c2f;--green-ink:#7fd4a4;--amber:#43341f;--amber-ink:#e6bc74;--rose:#45252e;--rose-ink:#f29aa6;--gray:#283140}}
+text{font-family:'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',Helvetica,Arial,sans-serif;fill:var(--ink);font-size:15px}
+.eyebrow{font-size:13px;font-weight:650;fill:var(--muted);letter-spacing:1.3px}
+.title{font-size:23px;font-weight:700;letter-spacing:.2px}
+.lead{font-size:14px;fill:var(--muted)}
+.panel-title{font-size:14px;font-weight:650;fill:var(--muted)}
+.tt{font-size:15.5px;font-weight:650}
+.ts{font-size:13px;fill:var(--muted)}
+.mono{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:13px}
+.mono-sm{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:12px;fill:var(--muted)}
+.badge{font-size:12px;font-weight:650}
+.foot{font-size:13.5px;fill:var(--muted)}
+.paper{fill:var(--paper)}
+.panel{fill:var(--panel);stroke:var(--edge);stroke-width:1.2}
+.zone{fill:none;stroke:var(--line);stroke-width:1.3;stroke-dasharray:6 5;opacity:.75}
+.bx{stroke:var(--line);stroke-width:1.35}
+.bx-strong{stroke-width:2}
+.f-card{fill:var(--card)}.f-soft{fill:var(--soft)}.f-gray{fill:var(--gray)}
+.f-blue{fill:var(--blue)}.f-purple{fill:var(--purple)}.f-teal{fill:var(--teal)}
+.f-green{fill:var(--green)}.f-amber{fill:var(--amber)}.f-rose{fill:var(--rose)}
+.s-blue{stroke:var(--blue-ink)}.s-green{stroke:var(--green-ink)}.s-purple{stroke:var(--purple-ink)}.s-amber{stroke:var(--amber-ink)}.s-rose{stroke:var(--rose-ink)}.s-teal{stroke:var(--teal-ink)}
+.t-blue{fill:var(--blue-ink)}.t-green{fill:var(--green-ink)}.t-purple{fill:var(--purple-ink)}.t-amber{fill:var(--amber-ink)}.t-rose{fill:var(--rose-ink)}.t-teal{fill:var(--teal-ink)}
+.wire{fill:none;stroke:var(--line);stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.ar{fill:none;stroke:var(--line);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah)}
+.ar-blue{fill:none;stroke:var(--blue-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-blue)}
+.ar-green{fill:none;stroke:var(--green-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-green)}
+.ar-purple{fill:none;stroke:var(--purple-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-purple)}
+.ar-amber{fill:none;stroke:var(--amber-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-amber)}
+.ar-rose{fill:none;stroke:var(--rose-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-rose)}
+.dash{stroke-dasharray:5 4}
+.halo{fill:none;stroke:var(--paper);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+.halo-panel{fill:none;stroke:var(--panel);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--line)"/></marker>
+<marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--blue-ink)"/></marker>
+<marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--green-ink)"/></marker>
+<marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--purple-ink)"/></marker>
+<marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--amber-ink)"/></marker>
+<marker id="ah-rose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--rose-ink)"/></marker>
+<pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--rose-ink)" stroke-opacity=".22" stroke-width="1.3"/></pattern>
+<pattern id="hatch-muted" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--line)" stroke-opacity=".2" stroke-width="1.2"/></pattern>
+</defs>
+<rect x="0.0" y="0.0" width="960.0" height="440.0" rx="14" class="paper"/>
+<text x="32.0" y="34.0" class="eyebrow" text-anchor="start">16 / BOUNDED MEMORY STORAGE</text>
+<text x="32.0" y="65.0" class="title" text-anchor="start">有界内存读取：全量加载 vs 流式按行与 Keyset 游标分页</text>
+<text x="32.0" y="89.0" class="lead" text-anchor="start">桌面内核常驻用户本机，历史日志可能积累到 GB 级；所有读取与分页都必须内存有界</text>
+<rect x="32.0" y="116.0" width="430.0" height="266.0" rx="12" class="panel"/>
+<text x="50.0" y="142.0" class="panel-title" text-anchor="start">✗ 无界读取：readFile + 数组 slice / 深 OFFSET</text>
+<rect x="54.0" y="158.0" width="386.0" height="56.0" rx="9" class="bx f-rose s-rose"/>
+<text x="247.0" y="182.0" class="tt" text-anchor="middle">fs.readFile('events.jsonl') 全量读入堆</text>
+<text x="247.0" y="202.0" class="ts" text-anchor="middle">500 MB 日志 → JSON.parse 膨胀至 1.8 GB+</text>
+<rect x="54.0" y="238.0" width="386.0" height="56.0" rx="9" class="bx f-amber s-amber"/>
+<text x="247.0" y="262.0" class="tt" text-anchor="middle">SQL OFFSET 100000 LIMIT 20</text>
+<text x="247.0" y="282.0" class="ts" text-anchor="middle">数据库先顺序扫过前十万行再丢弃</text>
+<rect x="116.0" y="322.0" width="262.0" height="30.0" rx="15.0" class="f-rose"/>
+<text x="247.0" y="341.5" class="badge t-rose" text-anchor="middle">结果：堆内存线性暴涨 → 进程 OOM 崩溃</text>
+<rect x="498.0" y="116.0" width="430.0" height="266.0" rx="12" class="panel"/>
+<text x="516.0" y="142.0" class="panel-title" text-anchor="start">✓ 有界内存：readline 流式 + Keyset 游标分页</text>
+<rect x="520.0" y="158.0" width="386.0" height="56.0" rx="9" class="bx f-green s-green"/>
+<text x="713.0" y="182.0" class="tt" text-anchor="middle">createReadStream + readline（带 AbortSignal）</text>
+<text x="713.0" y="202.0" class="ts" text-anchor="middle">逐行解析，凑够 limit 条立即 close() 释放流</text>
+<rect x="520.0" y="238.0" width="386.0" height="56.0" rx="9" class="bx f-teal s-teal"/>
+<text x="713.0" y="262.0" class="tt" text-anchor="middle">WHERE (updated_at, id) &lt; (?, ?) LIMIT N + 1</text>
+<text x="713.0" y="282.0" class="mono-sm" text-anchor="middle">走复合索引 O(log N) 定位 · 多取 1 条判 hasMore</text>
+<rect x="580.0" y="322.0" width="266.0" height="30.0" rx="15.0" class="f-green"/>
+<text x="713.0" y="341.5" class="badge t-green" text-anchor="middle">结果：堆占用恒定 O(pageSize) · 毫秒级翻页</text>
+<text x="480.0" y="420.0" class="foot" text-anchor="middle">数据库 Schema 升级采用 WAL 模式 + 单事务幂等增量迁移，失败完整回滚保护用户数据</text>
+</svg>

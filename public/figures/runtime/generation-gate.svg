@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="510" viewBox="0 0 960 510" role="img" aria-labelledby="title desc">
+<title id="title">RuntimeSessionCoordinator：WRITER 排空 vs SUPERSEDING 代际失效</title>
+<desc id="desc">上方展示同身份重启（WRITER）：关闭新 reader permit 后等待在途请求完成再重启内核。下方展示账号切换或登出（SUPERSEDING）：入队即刻递增 generation 并中止旧代际所有请求，未确认新身份前一律 fail-closed 杜绝串号。</desc>
+<style>
+:root{--paper:#fcfcfa;--panel:#f2f5f9;--soft:#edf1f6;--card:#ffffff;--ink:#23303e;--muted:#5c6c7d;--line:#68788a;--edge:#cfd9e3;--blue:#dceafa;--blue-ink:#245999;--purple:#e9e3f7;--purple-ink:#5f4696;--teal:#d7eee9;--teal-ink:#236c63;--green:#dff0e4;--green-ink:#2c6e49;--amber:#f7ebd6;--amber-ink:#8c5d1c;--rose:#f7dfe4;--rose-ink:#a33b49;--gray:#e9eef4}
+@media(prefers-color-scheme:dark){:root{--paper:#181d26;--panel:#202735;--soft:#252e3e;--card:#1c2330;--ink:#e6ecf4;--muted:#9fb0c3;--line:#8ea1b8;--edge:#374459;--blue:#1f3552;--blue-ink:#7cb6f7;--purple:#31294a;--purple-ink:#bda8f5;--teal:#1d3d3b;--teal-ink:#74d1c4;--green:#203c2f;--green-ink:#7fd4a4;--amber:#43341f;--amber-ink:#e6bc74;--rose:#45252e;--rose-ink:#f29aa6;--gray:#283140}}
+text{font-family:'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',Helvetica,Arial,sans-serif;fill:var(--ink);font-size:15px}
+.eyebrow{font-size:13px;font-weight:650;fill:var(--muted);letter-spacing:1.3px}
+.title{font-size:23px;font-weight:700;letter-spacing:.2px}
+.lead{font-size:14px;fill:var(--muted)}
+.panel-title{font-size:14px;font-weight:650;fill:var(--muted)}
+.tt{font-size:15.5px;font-weight:650}
+.ts{font-size:13px;fill:var(--muted)}
+.mono{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:13px}
+.mono-sm{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:12px;fill:var(--muted)}
+.badge{font-size:12px;font-weight:650}
+.foot{font-size:13.5px;fill:var(--muted)}
+.paper{fill:var(--paper)}
+.panel{fill:var(--panel);stroke:var(--edge);stroke-width:1.2}
+.zone{fill:none;stroke:var(--line);stroke-width:1.3;stroke-dasharray:6 5;opacity:.75}
+.bx{stroke:var(--line);stroke-width:1.35}
+.bx-strong{stroke-width:2}
+.f-card{fill:var(--card)}.f-soft{fill:var(--soft)}.f-gray{fill:var(--gray)}
+.f-blue{fill:var(--blue)}.f-purple{fill:var(--purple)}.f-teal{fill:var(--teal)}
+.f-green{fill:var(--green)}.f-amber{fill:var(--amber)}.f-rose{fill:var(--rose)}
+.s-blue{stroke:var(--blue-ink)}.s-green{stroke:var(--green-ink)}.s-purple{stroke:var(--purple-ink)}.s-amber{stroke:var(--amber-ink)}.s-rose{stroke:var(--rose-ink)}.s-teal{stroke:var(--teal-ink)}
+.t-blue{fill:var(--blue-ink)}.t-green{fill:var(--green-ink)}.t-purple{fill:var(--purple-ink)}.t-amber{fill:var(--amber-ink)}.t-rose{fill:var(--rose-ink)}.t-teal{fill:var(--teal-ink)}
+.wire{fill:none;stroke:var(--line);stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.ar{fill:none;stroke:var(--line);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah)}
+.ar-blue{fill:none;stroke:var(--blue-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-blue)}
+.ar-green{fill:none;stroke:var(--green-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-green)}
+.ar-purple{fill:none;stroke:var(--purple-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-purple)}
+.ar-amber{fill:none;stroke:var(--amber-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-amber)}
+.ar-rose{fill:none;stroke:var(--rose-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-rose)}
+.dash{stroke-dasharray:5 4}
+.halo{fill:none;stroke:var(--paper);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+.halo-panel{fill:none;stroke:var(--panel);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--line)"/></marker>
+<marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--blue-ink)"/></marker>
+<marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--green-ink)"/></marker>
+<marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--purple-ink)"/></marker>
+<marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--amber-ink)"/></marker>
+<marker id="ah-rose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--rose-ink)"/></marker>
+<pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--rose-ink)" stroke-opacity=".22" stroke-width="1.3"/></pattern>
+<pattern id="hatch-muted" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--line)" stroke-opacity=".2" stroke-width="1.2"/></pattern>
+</defs>
+<rect x="0.0" y="0.0" width="960.0" height="510.0" rx="14" class="paper"/>
+<text x="32.0" y="34.0" class="eyebrow" text-anchor="start">14 / SERIAL LIFECYCLE GATE</text>
+<text x="32.0" y="65.0" class="title" text-anchor="start">RuntimeSessionCoordinator：WRITER 排空 vs SUPERSEDING 代际失效</text>
+<text x="32.0" y="89.0" class="lead" text-anchor="start">内核启停、重启、切号、登出全部经唯一协调器串行化，按风险等级区分温和排空与立即失效</text>
+<rect x="32.0" y="114.0" width="896.0" height="166.0" rx="12" class="panel"/>
+<text x="50.0" y="140.0" class="panel-title" text-anchor="start">A · WRITER 转换（同身份重启 / 自愈修复）：保留代际，等待在途排空</text>
+<rect x="52.0" y="156.0" width="160.0" height="50.0" rx="9" class="bx f-green s-green"/>
+<text x="132.0" y="177.0" class="tt" text-anchor="middle">gen=1 · 正常服务</text>
+<text x="132.0" y="197.0" class="ts" text-anchor="middle">允许 reader permit</text>
+<rect x="246.0" y="156.0" width="186.0" height="50.0" rx="9" class="bx f-amber s-amber"/>
+<text x="339.0" y="177.0" class="tt" text-anchor="middle">WRITER 入队</text>
+<text x="339.0" y="197.0" class="ts" text-anchor="middle">关闭新 permit · 等排空</text>
+<rect x="466.0" y="156.0" width="182.0" height="50.0" rx="8" class="bx f-soft"/>
+<rect x="466.0" y="156.0" width="182.0" height="50.0" rx="8" class="bx f-card" fill="url(#hatch-muted)"/>
+<text x="557.0" y="178.0" class="tt" text-anchor="middle">在途 RPC 正常完成</text>
+<text x="557.0" y="196.0" class="ts" text-anchor="middle">超时则强制兜底</text>
+<rect x="682.0" y="156.0" width="224.0" height="50.0" rx="9" class="bx f-teal s-teal"/>
+<text x="794.0" y="177.0" class="tt" text-anchor="middle">重启内核 → 重新开放</text>
+<text x="794.0" y="197.0" class="ts" text-anchor="middle">gen=1 恢复 ready</text>
+<path d="M212 181 H246" class="ar"/>
+<path d="M432 181 H466" class="ar-amber"/>
+<path d="M648 181 H682" class="ar-green"/>
+<text x="480.0" y="248.0" class="ts" text-anchor="middle">新到请求在排空期间收到 RuntimeUnavailableError，避免打到半销毁进程</text>
+<rect x="32.0" y="298.0" width="896.0" height="168.0" rx="12" class="panel"/>
+<text x="50.0" y="324.0" class="panel-title" text-anchor="start">B · SUPERSEDING 转换（切号 / 登出 / 退出）：入队瞬间递增 generation，旧代际立即 fail-closed</text>
+<rect x="52.0" y="340.0" width="160.0" height="50.0" rx="9" class="bx f-blue s-blue"/>
+<text x="132.0" y="361.0" class="tt" text-anchor="middle">gen=1 · 账号 A</text>
+<text x="132.0" y="381.0" class="ts" text-anchor="middle">在途 RPC 绑定 gen=1</text>
+<rect x="246.0" y="340.0" width="198.0" height="50.0" rx="9" class="bx f-rose s-rose"/>
+<text x="345.0" y="361.0" class="tt" text-anchor="middle">切号 → gen 立即变 2</text>
+<text x="345.0" y="381.0" class="ts" text-anchor="middle">abort(gen=1) · 绝不等待</text>
+<rect x="478.0" y="340.0" width="188.0" height="50.0" rx="9" class="bx f-amber s-amber"/>
+<text x="572.0" y="361.0" class="tt" text-anchor="middle">终止旧进程并核验锁</text>
+<text x="572.0" y="381.0" class="mono-sm" text-anchor="middle">pid + processStartTime</text>
+<rect x="700.0" y="340.0" width="206.0" height="50.0" rx="9" class="bx f-green s-green"/>
+<text x="803.0" y="361.0" class="tt" text-anchor="middle">拉起账号 B · gen=2</text>
+<text x="803.0" y="381.0" class="ts" text-anchor="middle">仅 gen=2 permit 可通行</text>
+<path d="M212 365 H246" class="ar-rose"/>
+<path d="M444 365 H478" class="ar-amber"/>
+<path d="M666 365 H700" class="ar-green"/>
+<rect x="270.0" y="412.0" width="420.0" height="28.0" rx="14.0" class="f-rose"/>
+<text x="480.0" y="430.5" class="badge t-rose" text-anchor="middle">宁可报错不可用（fail-closed），绝不允许账号 A 的请求落入账号 B</text>
+<text x="480.0" y="490.0" class="foot" text-anchor="middle">runner.lock 记录 pid 与 processStartTime，清理残留锁前先核对启动时间，防止 PID 复用误杀无关进程</text>
+</svg>

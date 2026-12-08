@@ -15,10 +15,10 @@ export interface ModuleMeta {
 export const modules: ModuleMeta[] = [
   {
     id: 'start',
-    title: '全景与工程起步',
-    shortTitle: '工程起步',
-    tagline: '建立分层认知，搭起可运行的工程骨架',
-    description: '分层学习路径、AI 编码协作与 Code Review 守则、现代目录拓扑与 electron-vite 开发工作流。',
+    title: '快速开始与工程起步',
+    shortTitle: '快速开始',
+    tagline: '先 5 步跑起最小桌面应用，再展开工程全景',
+    description: '从零运行最小笔记应用 NoteDesk、桌面壳与本地运行时全景架构、electron-vite 三端工作流与 AI 编码守则。',
     level: '必读',
     colorFrom: '#3B82F6',
     colorTo: '#8B5CF6',

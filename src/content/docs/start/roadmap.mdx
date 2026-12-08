@@ -1,78 +1,86 @@
 ---
 title: 分层学习路径与 AI 编码协作守则
-description: 按系统依赖关系组织 6 大模块知识栈，并建立 AI 辅助编码的约束模板与跨进程高风险人工复核清单。
+description: 沿着 NoteDesk 实战主线规划 6 大模块推进顺序，并提供可直接复用的 AI 编码约束模板与提交前可执行检查命令。
 module: start
-order: 1
-badge: 路线
+order: 4
+badge: 协作守则
 tags: [学习路径, AI Coding, Code Review, 工程规范]
 ---
 import { withBase } from '../../../utils/url';
 
-工业级 Electron 桌面应用由**宿主语言与运行时、跨进程契约、响应式界面、本地运行时内核、安全边界与构建交付链**共同组成。按依赖顺序逐层打通，能够在设计与排障时迅速判定问题归属的进程与协议层。
+先跑通 <a href={withBase('/docs/start/quick-start/')}>快速开始：5 步跑起 NoteDesk</a>。有了可运行的最小工作台，后续每章都能直接在它上面叠加能力并立即看到运行结果。
 
-## 一、六层知识栈与掌握标准
+## 一、沿 NoteDesk 主线推进的 6 大模块
 
-| 层级 | 对应模块 | 核心机制 | 掌握标志 |
+| 顺序 | 模块 | 为 NoteDesk 解决的问题 | 入口 |
 |---|---|---|---|
-| **1. 全景与工程拓扑** | 全景与工程起步 | Desktop Shell / Runtime Kernel 解耦、`ControlPlane` 单向依赖链、三端目录拓扑与 electron-vite 编译期常量固化 | 能画出一次请求从 Vue 组件到本地内核再流回 UI 的完整进程路径 |
-| **2. 语言与异步模型** | JS/TS 核心速成 | ESM 模块、值与引用、闭包、可辨识联合、`infer` 条件推导、事件循环、`AbortController`、Zod | 能读懂声明式契约的泛型推导，准确判断宏/微任务顺序与取消传播边界 |
-| **3. 进程与通信契约** | Electron 架构与实战（进程/IPC） | 三进程隔离、`app://bundle/` 特权协议、多视图生命周期、四段式 IPC、声明式契约引擎 | 新增跨进程能力时，一次性交付通道常量、来源校验、窄桥接与退订清理 |
-| **4. 界面与状态流** | Electron 架构与实战（Vue/安全/调试） | Vue 3 响应式、三级状态生命周期、单调 `eventTick` 调和器、流式 `snapshot`/`delta` 投影、Fuses 与 CSP | UI 在冷启动、快速切会话与高频流式推送下无竞态覆盖与内存泄漏 |
-| **5. 运行时与控制面** | 本地运行时与控制面 | `ControlPlane` 白名单路由、`fd-rpc` 与回环 WebSocket、代际串行 `RuntimeSessionCoordinator`、SQLite WAL 迁移 | 切号/重启期间请求严格 fail-closed，GB 级历史文件与实验特性安全受控 |
-| **6. 交付与质量门禁** | 桌面端工程化交付 | `app.asar` 与 `asarUnpack`、签名公证、增量更新、Rust `napi-rs`、跨平台进程树回收、三层验证体系 | 独立产出可安装产物，并定位白屏、原生崩溃、路径溢出与更新失败 |
-
-## 二、推荐推进路径
-
-1. 阅读 <a href={withBase('/docs/start/big-picture/')}>桌面全景架构：壳、多视图与本地运行时内核</a>，建立进程边界直觉；随后对照 <a href={withBase('/docs/start/repo-tour/')}>现代工程目录拓扑与 electron-vite 三端工作流</a> 搭建工程骨架。
-2. 通过 <a href={withBase('/docs/typescript/js-ts-basics/')}>JS/TS 运行机制与高频基础语法</a>、<a href={withBase('/docs/typescript/essentials/')}>静态类型核心：结构化类型、联合与收窄</a>、<a href={withBase('/docs/typescript/type-gymnastics/')}>泛型与契约类型推导</a> 和 <a href={withBase('/docs/typescript/async-and-zod/')}>单线程异步模型、取消与运行时边界校验</a> 补齐语言与异步基础。
-3. 精读 <a href={withBase('/docs/electron/process-model/')}>三进程隔离、多视图窗口与生命周期管理</a> 和 <a href={withBase('/docs/electron/ipc-bridge/')}>类型安全 IPC 通信、四段式模块与声明式契约</a>，打通桌面壳内部通信。
-4. 在 <a href={withBase('/docs/electron/renderer-vue/')}>渲染层实战：Vue 3、分层状态生命周期与流式 UI</a> 中实现带竞态守卫的状态调和与流式渲染。
-5. 深入 <a href={withBase('/docs/runtime/architecture/')}>壳与内核分离：统一控制面与双传输 JSON-RPC</a>、<a href={withBase('/docs/runtime/lifecycle-and-stream/')}>生命周期串行总闸、能力协商与流式执行链路</a> 及 <a href={withBase('/docs/runtime/storage-and-gates/')}>本地持久化、有界内存流式读取与特性物理裁剪</a>，掌握本地内核工程化。
-6. 结合 <a href={withBase('/docs/electron/security/')}>桌面安全基线、Fuses 加固与隐私保护</a>、<a href={withBase('/docs/electron/debugging/')}>多进程调试、主进程抓包与疑难故障排查</a> 和 <a href={withBase('/docs/engineering/build-release/')}>构建流水线、ASAR 归档、签名公证与自动更新</a> 完成上线闭环；日常检索使用 <a href={withBase('/docs/cheatsheet/commands/')}>速查手册</a> 与 <a href={withBase('/docs/cheatsheet/resources/')}>核心模板索引</a>。
+| 1 | 全景与工程起步 | 拆出远端文档视图与后台索引进程，固化三端构建边界 | <a href={withBase('/docs/start/big-picture/')}>全景架构</a> · <a href={withBase('/docs/start/repo-tour/')}>目录与工作流</a> |
+| 2 | JS/TS 核心速成 | 用类型契约锁死 `note:save` 入参，用取消信号中断慢任务 | <a href={withBase('/docs/typescript/js-ts-basics/')}>基础语法</a> · <a href={withBase('/docs/typescript/async-and-zod/')}>异步与 Zod</a> |
+| 3 | Electron 架构与实战 | 多视图窗口、声明式 IPC、Vue 3 流式状态调和、Fuses 与抓包排障 | <a href={withBase('/docs/electron/process-model/')}>进程与多视图</a> · <a href={withBase('/docs/electron/ipc-bridge/')}>类型安全 IPC</a> |
+| 4 | 本地运行时与控制面 | 接入 AI 摘要与全文检索内核，切号零串数据，GB 级历史有界读取 | <a href={withBase('/docs/runtime/architecture/')}>控制面与双传输</a> · <a href={withBase('/docs/runtime/lifecycle-and-stream/')}>串行总闸与流式链路</a> |
+| 5 | 桌面端工程化交付 | 打包签名、增量更新、Rust 原生扩展、跨平台进程回收与 E2E | <a href={withBase('/docs/engineering/build-release/')}>构建与更新</a> · <a href={withBase('/docs/engineering/testing-ci/')}>三层验证</a> |
+| 6 | 拿来即用速查手册 | 日常命令、安全配置、报错对照与全部模板跳转 | <a href={withBase('/docs/cheatsheet/commands/')}>命令与报错</a> · <a href={withBase('/docs/cheatsheet/resources/')}>模板索引</a> |
 
 ---
 
-## 三、AI 辅助编码协作守则
+## 二、AI 辅助编码：直接可复制的约束提示词
 
-AI 编码工具擅长生成局部算法与样板代码；跨进程信任边界、生命周期代际隔离与操作系统资源回收必须由工程师显式约束并人工复核。
-
-### 1. 标准约束提示词模板
-
-向 AI 下达跨进程需求时，显式锁定目标进程、目录拓扑、契约来源与硬性禁令：
+向 AI 下达跨进程需求时，把目标进程、文件路径与安全禁令写进同一段提示词，避免它生成泛型宽桥接或同步阻塞代码：
 
 ```text
-任务：新增「选择并校验工作区目录」能力，支持目录可读性预检与取消订阅。
-目录与分层约束：
-- 契约与 DTO 定义在 src/shared/，仅包含纯常量、纯类型与 Zod Schema，禁止导入 electron 或 node:*。
-- 主进程 Handler 位于 src/main/ipc/，必须先校验 event.sender 与 event.senderFrame 宿主身份，再执行 Zod 解析。
-- Preload 位于 src/preload/，通过 contextBridge 暴露 Object.freeze 的具名窄方法；事件订阅必须返回 unsubscribe 函数。
-- 渲染层业务封装位于 src/renderer/src/bridges/，统一转换异常；Vue 组件只从 bridges/ 与 composables/ 调用。
-运行时与安全红线：
-- 禁止暴露泛型 invoke(channel, ...args) 或裸 ipcRenderer；禁止向渲染层透传 IpcRendererEvent。
-- 主进程禁止调用 execSync / execFileSync / spawnSync 及大文件 readFileSync；重计算移交 Worker 或 Runtime Kernel。
-- 运行时调用必须经过 RuntimeSessionCoordinator 获取当前代际 permit；切号/登出期间直接拒绝请求。
-- 文件与网络流式读取必须支持 AbortSignal，并设置字节/条数上限，禁止全量读入内存后分页。
-请先输出改动文件清单、类型签名与测试计划，确认后再给出完整实现。
+任务：在 NoteDesk 中新增「选择笔记工作区目录」能力，并支持目录变更事件订阅。
+分层约束：
+- src/shared/ 只放通道常量、纯类型与 Zod Schema，禁止导入 electron 或 node:*。
+- src/main/ipc/ 的 Handler 先校验 event.sender.id 与 event.senderFrame === mainFrame，再做 Zod 解析。
+- src/preload/ 用 contextBridge 暴露 Object.freeze 的具名窄方法，事件订阅必须返回 unsubscribe 函数。
+- src/renderer/src/bridges/ 统一封装调用与异常转换，Vue 组件只从 bridges/ 与 composables/ 调用。
+硬性红线：
+- 禁止暴露泛型 invoke(channel, ...args) 或裸 ipcRenderer。
+- 主进程禁止 execSync / execFileSync / spawnSync 与大文件 readFileSync。
+- 内核调用必须经过 RuntimeSessionCoordinator 申请当前代际 permit，切号期间直接拒绝。
+- 文件与网络流式读取必须接收 AbortSignal 并设置条数/字节上限，禁止全量读入内存后 slice。
+请先列出改动文件与类型签名，确认后再输出完整代码。
 ```
 
-### 2. 高风险区人工复核清单
+拿到 AI 生成的代码后，重点人工核对六件事：
 
-以下六类缺陷在自动化补全代码中高发，提交变更前需逐项人工审查：
-
-- **跨进程信任边界**：渲染层是否能任意传入文件路径、URL 或 Shell 命令？文件读取与上传是否统一调用 `src/shared/sensitive-files.ts` 拦截凭据文件？远端网页视图是否仅挂载窄 Preload？
-- **发送方身份校验**：每个 `ipcMain.handle` / `ipcMain.on` 是否核对了 `event.sender.id` 与 `event.senderFrame === webContents.mainFrame`？子框架（`!process.isMainFrame`）是否已阻断桥接暴露？
-- **生命周期代际隔离**：切号、登出、关闭是否走 `SUPERSEDING` 转换并立即递增 `generation`？身份未确认或旧进程未退出时，新请求是否一律 fail-closed？
-- **主线程零同步阻塞**：主进程启动、切视图与 IPC 链路中是否存在同步子进程调用（易被 Windows 安全软件拦截导致整窗白屏）或同步大文件 I/O？
-- **订阅与句柄释放**：每个 `.on(...)` 是否都保存了 `unsubscribe` 并在 `onUnmounted` / 引用计数归零时调用？`WebContentsView`、Worker、子进程与 `AbortController` 是否在销毁时回收？
-- **有界内存流式读取**：历史记录、JSONL 日志与模型流是否按块/按行读取，或使用 Keyset 分页取 `limit + 1`？是否消除了 `fs.readFile` 全量解析与内存数组 `.slice()`？
+1. **信任边界**：渲染层能否任意传路径或命令？上传与读取是否过了 `sensitive-files.ts`？
+2. **发送方身份**：每个 Handler 是否同时核对了 `sender.id` 与 `mainFrame`？子框架是否零暴露？
+3. **代际隔离**：切号、登出是否走 `SUPERSEDING` 并立即递增 `generation`？
+4. **主线程零阻塞**：启动与切视图路径是否混入了 `*Sync` 子进程调用？
+5. **订阅释放**：每个 `.on` 是否都在 `onUnmounted` 或引用计数归零时调用了 `unsubscribe`？
+6. **有界内存**：历史记录是否按行流式读取或 Keyset 分页，消除了全量 `readFile` 与内存 `.slice()`？
 
 ---
 
-## 四、Code Review 提交前自检表
+## 三、提交前可执行自检命令
 
-- [ ] **单向依赖**：`shared/` 不依赖宿主；`renderer/` 仅经 `bridges/` 调用 `window.desktopApi`；`packages/runtime-kernel` 内部遵循 `Control Adapter → Core Domain → Engine Adapter → Execution Engine` 单向调用。
-- [ ] **契约单源**：IPC 通道、JSON-RPC 方法名与载荷 Schema 单点定义，无散落字符串字面量。
-- [ ] **运行时校验**：IPC 入参、回环 RPC 请求、HTTP 响应与本地配置文件均经 Zod 校验。
-- [ ] **安全默认值**：`contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`；外部链接仅放行 `https:` / `mailto:` 并交由系统浏览器打开；正式包加载地址严格受 `!app.isPackaged` 守卫。
-- [ ] **实验特性物理裁剪**：实验开关登记于 `feature-catalog.json`，代码使用编译期常量 `__FEATURES__.<name>` 门控，正式包产物扫描零实验符号残留。
-- [ ] **分层测试**：纯函数与迁移有 Vitest 临时目录单测；跨进程链路有 Playwright `_electron` E2E；打包结构、Fuses 与架构边界脚本全部通过。
+将人工复核固化为脚本，提交前在仓库根目录依次执行：
+
+```bash
+# 1. 三端分环境类型检查
+pnpm typecheck
+
+# 2. 架构边界、密钥与实验特性到期扫描
+node scripts/check-architecture.mjs
+node scripts/check-secrets.mjs
+node scripts/check-feature-catalog.mjs
+
+# 3. 行为契约单测与跨进程 E2E
+pnpm exec vitest run
+pnpm exec playwright test
+
+# 4. 打包结构、Fuses 回读与实验符号残留检查
+pnpm dist
+node scripts/verify-fuses.mjs <path-to-binary>
+BUILD_CHANNEL=stable node scripts/scan-stable-artifact.mjs out resources/runtime
+```
+
+全部命令通过的预期输出：
+
+```text
+[check-architecture] OK
+[check-feature-catalog] OK (1.0.0)
+[verify-fuses] OK: all 6 fuses verified on ExampleApp
+[scan-stable-artifact] OK: 0 experimental symbols across out, resources/runtime
+```

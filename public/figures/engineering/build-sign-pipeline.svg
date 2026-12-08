@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="490" viewBox="0 0 960 490" role="img" aria-labelledby="title desc">
+<title id="title">从源码到可信安装包：打包、解包边界与双门禁校验</title>
+<desc id="desc">流水线依次执行三端编译、特性常量折叠、app.asar 归档（.node 动态库与 Worker 脚本进入 asarUnpack）、afterPack 断言零 node_modules 泄漏、代码签名与 Fuses 翻转，最后经 afterSign 回读二进制确认安全位。</desc>
+<style>
+:root{--paper:#fcfcfa;--panel:#f2f5f9;--soft:#edf1f6;--card:#ffffff;--ink:#23303e;--muted:#5c6c7d;--line:#68788a;--edge:#cfd9e3;--blue:#dceafa;--blue-ink:#245999;--purple:#e9e3f7;--purple-ink:#5f4696;--teal:#d7eee9;--teal-ink:#236c63;--green:#dff0e4;--green-ink:#2c6e49;--amber:#f7ebd6;--amber-ink:#8c5d1c;--rose:#f7dfe4;--rose-ink:#a33b49;--gray:#e9eef4}
+@media(prefers-color-scheme:dark){:root{--paper:#181d26;--panel:#202735;--soft:#252e3e;--card:#1c2330;--ink:#e6ecf4;--muted:#9fb0c3;--line:#8ea1b8;--edge:#374459;--blue:#1f3552;--blue-ink:#7cb6f7;--purple:#31294a;--purple-ink:#bda8f5;--teal:#1d3d3b;--teal-ink:#74d1c4;--green:#203c2f;--green-ink:#7fd4a4;--amber:#43341f;--amber-ink:#e6bc74;--rose:#45252e;--rose-ink:#f29aa6;--gray:#283140}}
+text{font-family:'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',Helvetica,Arial,sans-serif;fill:var(--ink);font-size:15px}
+.eyebrow{font-size:13px;font-weight:650;fill:var(--muted);letter-spacing:1.3px}
+.title{font-size:23px;font-weight:700;letter-spacing:.2px}
+.lead{font-size:14px;fill:var(--muted)}
+.panel-title{font-size:14px;font-weight:650;fill:var(--muted)}
+.tt{font-size:15.5px;font-weight:650}
+.ts{font-size:13px;fill:var(--muted)}
+.mono{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:13px}
+.mono-sm{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:12px;fill:var(--muted)}
+.badge{font-size:12px;font-weight:650}
+.foot{font-size:13.5px;fill:var(--muted)}
+.paper{fill:var(--paper)}
+.panel{fill:var(--panel);stroke:var(--edge);stroke-width:1.2}
+.zone{fill:none;stroke:var(--line);stroke-width:1.3;stroke-dasharray:6 5;opacity:.75}
+.bx{stroke:var(--line);stroke-width:1.35}
+.bx-strong{stroke-width:2}
+.f-card{fill:var(--card)}.f-soft{fill:var(--soft)}.f-gray{fill:var(--gray)}
+.f-blue{fill:var(--blue)}.f-purple{fill:var(--purple)}.f-teal{fill:var(--teal)}
+.f-green{fill:var(--green)}.f-amber{fill:var(--amber)}.f-rose{fill:var(--rose)}
+.s-blue{stroke:var(--blue-ink)}.s-green{stroke:var(--green-ink)}.s-purple{stroke:var(--purple-ink)}.s-amber{stroke:var(--amber-ink)}.s-rose{stroke:var(--rose-ink)}.s-teal{stroke:var(--teal-ink)}
+.t-blue{fill:var(--blue-ink)}.t-green{fill:var(--green-ink)}.t-purple{fill:var(--purple-ink)}.t-amber{fill:var(--amber-ink)}.t-rose{fill:var(--rose-ink)}.t-teal{fill:var(--teal-ink)}
+.wire{fill:none;stroke:var(--line);stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.ar{fill:none;stroke:var(--line);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah)}
+.ar-blue{fill:none;stroke:var(--blue-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-blue)}
+.ar-green{fill:none;stroke:var(--green-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-green)}
+.ar-purple{fill:none;stroke:var(--purple-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-purple)}
+.ar-amber{fill:none;stroke:var(--amber-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-amber)}
+.ar-rose{fill:none;stroke:var(--rose-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-rose)}
+.dash{stroke-dasharray:5 4}
+.halo{fill:none;stroke:var(--paper);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+.halo-panel{fill:none;stroke:var(--panel);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--line)"/></marker>
+<marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--blue-ink)"/></marker>
+<marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--green-ink)"/></marker>
+<marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--purple-ink)"/></marker>
+<marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--amber-ink)"/></marker>
+<marker id="ah-rose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--rose-ink)"/></marker>
+<pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--rose-ink)" stroke-opacity=".22" stroke-width="1.3"/></pattern>
+<pattern id="hatch-muted" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--line)" stroke-opacity=".2" stroke-width="1.2"/></pattern>
+</defs>
+<rect x="0.0" y="0.0" width="960.0" height="490.0" rx="14" class="paper"/>
+<text x="32.0" y="34.0" class="eyebrow" text-anchor="start">17 / BUILD &amp; RELEASE PIPELINE</text>
+<text x="32.0" y="65.0" class="title" text-anchor="start">从源码到可信安装包：打包、解包边界与双门禁校验</text>
+<text x="32.0" y="89.0" class="lead" text-anchor="start">打包不是黑盒压缩：原生动态库与 Worker 必须落真实文件系统，打包后与签名后各设一道硬门禁</text>
+<rect x="32.0" y="126.0" width="200.0" height="80.0" rx="9" class="bx f-blue s-blue"/>
+<text x="132.0" y="152.0" class="tt" text-anchor="middle">① 三端编译</text>
+<text x="132.0" y="172.0" class="mono-sm" text-anchor="middle">electron-vite build</text>
+<text x="132.0" y="190.0" class="ts" text-anchor="middle">常量折叠 __FEATURES__</text>
+<path d="M232 166 H264" class="ar"/>
+<rect x="264.0" y="126.0" width="200.0" height="80.0" rx="9" class="bx f-purple s-purple"/>
+<text x="364.0" y="152.0" class="tt" text-anchor="middle">② ASAR 归档</text>
+<text x="364.0" y="172.0" class="mono-sm" text-anchor="middle">!node_modules/**</text>
+<text x="364.0" y="190.0" class="ts" text-anchor="middle">仅收 out/ 精简产物</text>
+<path d="M464 166 H496" class="ar"/>
+<rect x="496.0" y="126.0" width="200.0" height="80.0" rx="9" class="bx f-amber s-amber"/>
+<text x="596.0" y="152.0" class="tt" text-anchor="middle">③ 签名与 Fuses</text>
+<text x="596.0" y="172.0" class="mono-sm" text-anchor="middle">macOS 公证 / Win 签名</text>
+<text x="596.0" y="190.0" class="ts" text-anchor="middle">翻转二进制安全开关</text>
+<path d="M696 166 H728" class="ar"/>
+<rect x="728.0" y="126.0" width="200.0" height="80.0" rx="9" class="bx f-green s-green"/>
+<text x="828.0" y="152.0" class="tt" text-anchor="middle">④ 交付与更新</text>
+<text x="828.0" y="172.0" class="mono-sm" text-anchor="middle">.dmg / .exe / .blockmap</text>
+<text x="828.0" y="190.0" class="ts" text-anchor="middle">dry-run 门禁后上传 CDN</text>
+<rect x="32.0" y="246.0" width="432.0" height="184.0" rx="12" class="panel"/>
+<text x="50.0" y="272.0" class="panel-title" text-anchor="start">app.asar 与 app.asar.unpacked 真实边界</text>
+<rect x="52.0" y="286.0" width="186.0" height="122.0" rx="9" class="bx f-purple s-purple"/>
+<text x="145.0" y="333.0" class="tt" text-anchor="middle">app.asar 虚拟归档</text>
+<text x="145.0" y="353.0" class="ts" text-anchor="middle">Node fs 透明读取</text>
+<text x="145.0" y="371.0" class="ts" text-anchor="middle">out/{main,preload,renderer}</text>
+<rect x="258.0" y="286.0" width="186.0" height="122.0" rx="9" class="bx f-amber s-amber"/>
+<text x="351.0" y="333.0" class="tt" text-anchor="middle">app.asar.unpacked</text>
+<text x="351.0" y="353.0" class="mono-sm" text-anchor="middle">OS 原生 API 直读</text>
+<text x="351.0" y="371.0" class="ts" text-anchor="middle">**/*.node · *-worker.mjs</text>
+<rect x="496.0" y="246.0" width="432.0" height="184.0" rx="12" class="panel"/>
+<text x="514.0" y="272.0" class="panel-title" text-anchor="start">两道自动化发布门禁（任一失败即中止出包）</text>
+<rect x="516.0" y="286.0" width="392.0" height="54.0" rx="9" class="bx f-teal s-teal"/>
+<text x="712.0" y="309.0" class="tt" text-anchor="middle">Gate 1 · scripts/after-pack.cjs</text>
+<text x="712.0" y="329.0" class="ts" text-anchor="middle">断言 app.asar 不含 node_modules 且 .node 已解包</text>
+<rect x="516.0" y="354.0" width="392.0" height="54.0" rx="9" class="bx f-rose s-rose"/>
+<text x="712.0" y="377.0" class="tt" text-anchor="middle">Gate 2 · scripts/verify-fuses.mjs + 产物扫描</text>
+<text x="712.0" y="397.0" class="ts" text-anchor="middle">回读二进制 Fuses 终态 · 确认稳定包零实验符号残留</text>
+<path d="M364 206 V246" class="ar-purple dash"/>
+<path d="M596 206 V246" class="ar-amber dash"/>
+<text x="480.0" y="470.0" class="foot" text-anchor="middle">运行中存在未完成任务时，electron-updater 必须在退出安装前弹窗确认，绝不强杀用户作业</text>
+</svg>

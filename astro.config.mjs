@@ -2,6 +2,7 @@
 import { defineConfig, passthroughImageService } from 'astro/config';
 import mdx from '@astrojs/mdx';
 import tailwindcss from '@tailwindcss/vite';
+import rehypeInlineSvg from './src/plugins/rehype-inline-svg.mjs';
 
 const pagesUrl = process.env.CI_PAGES_URL;
 const parsedPages = pagesUrl ? new URL(pagesUrl) : null;
@@ -16,6 +17,7 @@ export default defineConfig({
     service: passthroughImageService(),
   },
   markdown: {
+    rehypePlugins: [rehypeInlineSvg],
     shikiConfig: {
       themes: {
         light: 'github-light',

@@ -5,11 +5,11 @@
 **在线阅读**：<https://momoyeyu.github.io/electron-guide/>
 **仓库地址**：<https://github.com/Momoyeyu/electron-guide>
 
-## 知识模块（6 大模块 · 20 篇实战文档）
+## 知识模块（6 大模块 · 21 篇实战文档 · 18 张双主题 SVG 图解）
 
 | 模块 | 篇数 | 核心内容 |
 |---|---|---|
-| **全景与工程起步** | 3 | 分层学习路径、AI 编码协作与 Code Review 高风险清单、桌面壳与运行时内核全景拓扑、标准目录结构与 electron-vite 三端工作流 |
+| **快速开始与工程起步** | 4 | 5 步跑起最小桌面应用 NoteDesk、桌面壳与运行时内核全景拓扑、标准目录结构与 electron-vite 三端工作流、AI 编码守则 |
 | **JS/TS 核心速成** | 4 | 值模型与 ESM 模块、结构化类型与可辨识联合穷尽检查、泛型与条件类型契约推导、单线程事件循环、级联取消与 Zod 边界校验 |
 | **Electron 架构与实战** | 5 | Flavor 隔离与特权协议、`BaseWindow + WebContentsView` 多视图与空闲回收、四段式模块与声明式 IPC 契约引擎、Vue 3 分层状态与流式竞态调和、Fuses 加固与敏感信息保护、多进程抓包与疑难故障排查 |
 | **本地运行时与控制面** | 3 | 壳与内核四层解耦、统一 `ControlPlane` 与双传输 JSON-RPC（`fd-rpc` / 回环 WebSocket）、代际串行 `RuntimeSessionCoordinator`、三级会话身份与流式 Turn 链路、SQLite WAL 幂等迁移、有界内存流式读取与特性物理裁剪 |

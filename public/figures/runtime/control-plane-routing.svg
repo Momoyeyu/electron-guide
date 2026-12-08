@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="510" viewBox="0 0 960 510" role="img" aria-labelledby="title desc">
+<title id="title">统一 ControlPlane 路由与双传输 JSON-RPC 通道</title>
+<desc id="desc">本地 IPC 与外部远端请求统一进入 ControlPlane.dispatch，先对 remote 来源做白名单拦截，再按前缀分流到主进程 app.* 或内核 runtime.*，与内核之间支持继承文件描述符 fd-rpc（零端口暴露）和带 Bearer 鉴权的回环 WebSocket 两种传输。</desc>
+<style>
+:root{--paper:#fcfcfa;--panel:#f2f5f9;--soft:#edf1f6;--card:#ffffff;--ink:#23303e;--muted:#5c6c7d;--line:#68788a;--edge:#cfd9e3;--blue:#dceafa;--blue-ink:#245999;--purple:#e9e3f7;--purple-ink:#5f4696;--teal:#d7eee9;--teal-ink:#236c63;--green:#dff0e4;--green-ink:#2c6e49;--amber:#f7ebd6;--amber-ink:#8c5d1c;--rose:#f7dfe4;--rose-ink:#a33b49;--gray:#e9eef4}
+@media(prefers-color-scheme:dark){:root{--paper:#181d26;--panel:#202735;--soft:#252e3e;--card:#1c2330;--ink:#e6ecf4;--muted:#9fb0c3;--line:#8ea1b8;--edge:#374459;--blue:#1f3552;--blue-ink:#7cb6f7;--purple:#31294a;--purple-ink:#bda8f5;--teal:#1d3d3b;--teal-ink:#74d1c4;--green:#203c2f;--green-ink:#7fd4a4;--amber:#43341f;--amber-ink:#e6bc74;--rose:#45252e;--rose-ink:#f29aa6;--gray:#283140}}
+text{font-family:'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',Helvetica,Arial,sans-serif;fill:var(--ink);font-size:15px}
+.eyebrow{font-size:13px;font-weight:650;fill:var(--muted);letter-spacing:1.3px}
+.title{font-size:23px;font-weight:700;letter-spacing:.2px}
+.lead{font-size:14px;fill:var(--muted)}
+.panel-title{font-size:14px;font-weight:650;fill:var(--muted)}
+.tt{font-size:15.5px;font-weight:650}
+.ts{font-size:13px;fill:var(--muted)}
+.mono{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:13px}
+.mono-sm{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:12px;fill:var(--muted)}
+.badge{font-size:12px;font-weight:650}
+.foot{font-size:13.5px;fill:var(--muted)}
+.paper{fill:var(--paper)}
+.panel{fill:var(--panel);stroke:var(--edge);stroke-width:1.2}
+.zone{fill:none;stroke:var(--line);stroke-width:1.3;stroke-dasharray:6 5;opacity:.75}
+.bx{stroke:var(--line);stroke-width:1.35}
+.bx-strong{stroke-width:2}
+.f-card{fill:var(--card)}.f-soft{fill:var(--soft)}.f-gray{fill:var(--gray)}
+.f-blue{fill:var(--blue)}.f-purple{fill:var(--purple)}.f-teal{fill:var(--teal)}
+.f-green{fill:var(--green)}.f-amber{fill:var(--amber)}.f-rose{fill:var(--rose)}
+.s-blue{stroke:var(--blue-ink)}.s-green{stroke:var(--green-ink)}.s-purple{stroke:var(--purple-ink)}.s-amber{stroke:var(--amber-ink)}.s-rose{stroke:var(--rose-ink)}.s-teal{stroke:var(--teal-ink)}
+.t-blue{fill:var(--blue-ink)}.t-green{fill:var(--green-ink)}.t-purple{fill:var(--purple-ink)}.t-amber{fill:var(--amber-ink)}.t-rose{fill:var(--rose-ink)}.t-teal{fill:var(--teal-ink)}
+.wire{fill:none;stroke:var(--line);stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.ar{fill:none;stroke:var(--line);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah)}
+.ar-blue{fill:none;stroke:var(--blue-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-blue)}
+.ar-green{fill:none;stroke:var(--green-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-green)}
+.ar-purple{fill:none;stroke:var(--purple-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-purple)}
+.ar-amber{fill:none;stroke:var(--amber-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-amber)}
+.ar-rose{fill:none;stroke:var(--rose-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-rose)}
+.dash{stroke-dasharray:5 4}
+.halo{fill:none;stroke:var(--paper);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+.halo-panel{fill:none;stroke:var(--panel);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--line)"/></marker>
+<marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--blue-ink)"/></marker>
+<marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--green-ink)"/></marker>
+<marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--purple-ink)"/></marker>
+<marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--amber-ink)"/></marker>
+<marker id="ah-rose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--rose-ink)"/></marker>
+<pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--rose-ink)" stroke-opacity=".22" stroke-width="1.3"/></pattern>
+<pattern id="hatch-muted" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--line)" stroke-opacity=".2" stroke-width="1.2"/></pattern>
+</defs>
+<rect x="0.0" y="0.0" width="960.0" height="510.0" rx="14" class="paper"/>
+<text x="32.0" y="34.0" class="eyebrow" text-anchor="start">12 / CONTROL PLANE &amp; TRANSPORT</text>
+<text x="32.0" y="65.0" class="title" text-anchor="start">统一 ControlPlane 路由与双传输 JSON-RPC 通道</text>
+<text x="32.0" y="89.0" class="lead" text-anchor="start">一套方法契约同时服务本地 UI 与第二客户端；传输层按部署形态在 fd-rpc 与回环 WS 间无缝切换</text>
+<rect x="32.0" y="134.0" width="216.0" height="68.0" rx="9" class="bx f-blue s-blue"/>
+<text x="140.0" y="164.0" class="tt" text-anchor="middle">本地 Vue 工作台</text>
+<text x="140.0" y="184.0" class="ts" text-anchor="middle">origin: 'ipc' · 完整权限</text>
+<rect x="32.0" y="244.0" width="216.0" height="68.0" rx="9" class="bx f-rose s-rose"/>
+<text x="140.0" y="274.0" class="tt" text-anchor="middle">移动端 / CLI 远控</text>
+<text x="140.0" y="294.0" class="ts" text-anchor="middle">origin: 'remote' · 不可信</text>
+<rect x="292.0" y="118.0" width="286.0" height="216.0" rx="12" class="panel"/>
+<text x="310.0" y="144.0" class="panel-title" text-anchor="start">ControlPlane.dispatch(origin, req)</text>
+<rect x="310.0" y="156.0" width="250.0" height="54.0" rx="9" class="bx f-amber s-amber"/>
+<text x="435.0" y="179.0" class="tt" text-anchor="middle">1. Zod 信封校验 + 来源策略</text>
+<text x="435.0" y="199.0" class="ts" text-anchor="middle">remote 必过 ALLOWLIST 白名单</text>
+<rect x="310.0" y="224.0" width="116.0" height="88.0" rx="9" class="bx f-gray"/>
+<text x="368.0" y="254.0" class="tt" text-anchor="middle">app.*</text>
+<text x="368.0" y="274.0" class="ts" text-anchor="middle">主进程本地</text>
+<text x="368.0" y="292.0" class="ts" text-anchor="middle">文件/窗口/系统</text>
+<rect x="444.0" y="224.0" width="116.0" height="88.0" rx="9" class="bx f-green s-green"/>
+<text x="502.0" y="254.0" class="tt" text-anchor="middle">runtime.*</text>
+<text x="502.0" y="274.0" class="ts" text-anchor="middle">剥离前缀转发</text>
+<text x="502.0" y="292.0" class="ts" text-anchor="middle">过串行总闸</text>
+<path d="M248 168 H310" class="ar-blue"/>
+<path d="M248 278 H274 V196 H310" class="ar-rose dash"/>
+<path d="M368 210 V224" class="ar"/>
+<path d="M502 210 V224" class="ar-green"/>
+<rect x="622.0" y="118.0" width="306.0" height="336.0" rx="12" class="panel"/>
+<text x="640.0" y="144.0" class="panel-title" text-anchor="start">壳 ↔ 内核双传输 JSON-RPC</text>
+<rect x="640.0" y="156.0" width="270.0" height="98.0" rx="9" class="bx f-teal s-teal"/>
+<text x="775.0" y="191.0" class="tt" text-anchor="middle">方案 A · fd-rpc（继承 FD）</text>
+<text x="775.0" y="211.0" class="ts" text-anchor="middle">stdio fd 3/4 · Content-Length 分帧</text>
+<text x="775.0" y="229.0" class="ts" text-anchor="middle">零 TCP 端口 · 天然隔离外部连接</text>
+<rect x="640.0" y="274.0" width="270.0" height="98.0" rx="9" class="bx f-purple s-purple"/>
+<text x="775.0" y="309.0" class="tt" text-anchor="middle">方案 B · 回环 WebSocket</text>
+<text x="775.0" y="329.0" class="ts" text-anchor="middle">ws://127.0.0.1:0/control</text>
+<text x="775.0" y="347.0" class="ts" text-anchor="middle">Bearer + timingSafeEqual · 1MiB</text>
+<rect x="658.0" y="398.0" width="234.0" height="30.0" rx="15.0" class="f-rose"/>
+<text x="775.0" y="417.5" class="badge t-rose" text-anchor="middle">严禁 URL query 传 token 防日志泄露</text>
+<path d="M560 268 H594 V205 H640" class="ar-teal"/>
+<path d="M594 268 V323 H640" class="ar-purple"/>
+<rect x="32.0" y="356.0" width="546.0" height="98.0" rx="10" class="bx f-soft"/>
+<text x="52.0" y="384.0" class="tt" text-anchor="start">断连即取消（Abort Propagation）</text>
+<text x="52.0" y="410.0" class="ts" text-anchor="start">无论 fd-rpc 还是 WebSocket，只要连接关闭，服务端立刻</text>
+<text x="52.0" y="434.0" class="ts" text-anchor="start">abort 该连接所有在途请求的 AbortSignal，防止僵尸任务耗尽配额。</text>
+<text x="480.0" y="490.0" class="foot" text-anchor="middle">两种传输共用同一份 JsonRpcEnvelope、路由表与标准错误码，上层业务完全无感知</text>
+</svg>

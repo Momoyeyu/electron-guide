@@ -1,173 +1,149 @@
 ---
 title: 静态类型核心：结构化类型、联合与收窄
-description: 掌握 TypeScript 结构化类型、字面量联合、可辨识联合与 assertNever 穷尽检查，以及 unknown 的运行时类型收窄。
+description: 用可辨识联合与 assertNever 给 NoteDesk 同步状态建穷尽检查，用 as const 与类型守卫安全收窄跨进程 unknown 数据。
 module: typescript
 order: 2
 tags: [结构化类型, 可辨识联合, assertNever, unknown, 类型守卫]
 ---
 
-TypeScript 采用**结构化类型（Structural Typing）**：类型的兼容性由值的属性结构决定。只要一个对象具备目标类型声明的全部必需属性，即可赋值给该类型，与其类名或声明位置无关。
+NoteDesk 的笔记状态有多种形态：空闲、保存中、已保存、保存失败。如果用一堆可选字段 `{ saving?: boolean; error?: string }`，很容易出现 `saving: true` 同时带 `error` 的非法组合。TypeScript 的**可辨识联合（Discriminated Union）**能在编译期彻底消灭这类状态。
 
-## 一、基础类型与特殊类型
+## 一、结构化类型与特殊类型
 
-```ts
-let count: number = 0;
-let title: string = 'Workbench';
-let enabled: boolean = true;
-let ids: string[] = ['c-1', 'c-2'];
-let tuple: [status: number, body: string] = [200, 'OK'];
-
-// 字面量联合：取值限定在明确的常量集合内
-export type AppFlavor = 'stable' | 'beta' | 'dev';
-const flavor: AppFlavor = 'beta';
-```
-
-| 类型 | 语义 | 工程用法 |
-|---|---|---|
-| `any` | 关闭该值的全部静态检查与推导 | 禁止在业务代码中使用；遗留边界尽快替换为 `unknown` |
-| `unknown` | 任意值均可赋给它，但读取属性或调用前必须收窄 | IPC 入参、`JSON.parse` 返回值、`catch (err: unknown)` 的标准标注 |
-| `void` | 函数不产生有意义的返回值 | 事件回调、单向通知 |
-| `never` | 永不可能出现的值 | 穷尽检查（`assertNever`）、永不返回的抛错函数 |
-
----
-
-## 二、`interface` 与 `type`
+TypeScript 看的是对象结构，不看类名。只要属性形状匹配，就可以赋值：
 
 ```ts
-export interface ConversationSummary {
+export interface NoteMeta {
   readonly id: string;
   title: string;
   updatedAt: number;
-  pinned?: boolean;
 }
 
-export interface PagedResult<T> {
-  items: T[];
-  hasMore: boolean;
-  nextCursor: string | null;
-}
-
-export type Unsubscribe = () => void;
-
-export type Result<T, E = Error> =
-  | { ok: true; value: T }
-  | { ok: false; error: E };
+const meta: NoteMeta = { id: 'n-1', title: 'Inbox', updatedAt: 100 };
+const printable: { title: string } = meta; // 结构兼容，直接通过
 ```
 
-- **`interface`**：描述对象结构，支持 `extends` 继承与同名声明合并，适合公开 API 的 DTO 模型。
-- **`type`**：类型别名，可表达联合（`A | B`）、交叉（`A & B`）、元组、函数签名与映射/条件类型。
+跨进程边界优先使用四个特殊类型：
+
+| 类型 | 语义 | 典型位置 |
+|---|---|---|
+| `unknown` | 任意值可赋入，读取前必须收窄 | IPC 入参、`JSON.parse` 结果、`catch (err: unknown)` |
+| `void` | 无返回值 | 单向通知回调 |
+| `never` | 不可能存在的值 | `assertNever` 穷尽检查 |
+| `any` | 关闭全部静态检查 | 业务代码禁止使用 |
 
 ---
 
-## 三、`as const` 与常量驱动类型
+## 二、`as const`：一份常量同时驱动类型与运行期校验
 
-`as const` 将对象或数组推断为深度只读的字面量类型。配合 `typeof` 与索引访问，可从同一份常量同时生成运行期校验集合与编译期联合类型：
+不要手写两遍枚举字符串。用 `as const` 把数组锁成字面量元组，再反推联合类型：
 
 ```ts
-export const APP_FLAVORS = ['stable', 'beta', 'dev'] as const;
-// 类型：readonly ["stable", "beta", "dev"]
+export const NOTE_SORTS = ['updated-desc', 'created-desc', 'title-asc'] as const;
+export type NoteSort = (typeof NOTE_SORTS)[number];
+// 等价于 'updated-desc' | 'created-desc' | 'title-asc'
 
-export type AppFlavor = (typeof APP_FLAVORS)[number];
-// 等价于 'stable' | 'beta' | 'dev'
-
-export function isAppFlavor(value: unknown): value is AppFlavor {
-  return typeof value === 'string' && (APP_FLAVORS as readonly string[]).includes(value);
+export function isNoteSort(v: unknown): v is NoteSort {
+  return typeof v === 'string' && (NOTE_SORTS as readonly string[]).includes(v);
 }
+
+console.log(isNoteSort('title-asc')); // 输出：true
+console.log(isNoteSort('random'));    // 输出：false
 ```
 
 ---
 
-## 四、可辨识联合与 `assertNever` 穷尽检查
+## 三、可辨识联合与 `assertNever` 穷尽检查
 
-为联合类型的每个分支附加一个公共的字面量判别字段（Discriminant），即可构成**可辨识联合（Discriminated Union）**。编译器能根据该字段自动将类型收窄到具体分支：
+给每个分支放一个公共的字面量字段 `status`，编译器就能在 `switch` 中自动收窄：
 
 ```ts
-export type StreamFrame =
-  | { type: 'snapshot'; conversationKey: string; turnId: string; text: string }
-  | { type: 'delta'; conversationKey: string; turnId: string; text: string; cumulativeLength: number }
-  | { type: 'complete'; conversationKey: string; turnId: string; finishReason: 'stop' | 'length' }
-  | { type: 'error'; conversationKey: string; turnId: string; code: string; message: string };
+export type SaveState =
+  | { status: 'idle' }
+  | { status: 'saving'; bytes: number }
+  | { status: 'saved'; filePath: string; savedAt: string }
+  | { status: 'failed'; code: string; message: string };
 
-export function assertNever(value: never): never {
-  throw new Error(`Unhandled discriminated union variant: ${JSON.stringify(value)}`);
+export function assertNever(x: never): never {
+  throw new Error(`Unhandled state: ${JSON.stringify(x)}`);
 }
 
-export function isTerminalFrame(frame: StreamFrame): boolean {
-  switch (frame.type) {
-    case 'snapshot':
-    case 'delta':
-      return false;
-    case 'complete':
-    case 'error':
-      return true;
+export function describeSaveState(state: SaveState): string {
+  switch (state.status) {
+    case 'idle':
+      return '等待编辑';
+    case 'saving':
+      return `正在写入 ${state.bytes} 字节`;
+    case 'saved':
+      return `已保存到 ${state.filePath}（${state.savedAt}）`;
+    case 'failed':
+      return `[${state.code}] ${state.message}`;
     default:
-      return assertNever(frame);
+      return assertNever(state);
   }
 }
+
+console.log(describeSaveState({ status: 'saving', bytes: 76 }));
+// 输出：正在写入 76 字节
 ```
 
-当后续协议新增 `{ type: 'cancelled'; ... }` 分支时，`default` 中 `frame` 的类型变为 `{ type: 'cancelled'; ... }`，无法赋给 `never` 参数，编译器立即在所有未处理的 `switch` 处报错。这保证了跨进程协议演进时三端状态机同步更新。
+**为什么这段 `default` 极其关键？** 假设下个迭代新增了取消分支：
+
+```ts
+type SaveStateV2 = SaveState | { status: 'cancelled'; reason: string };
+```
+
+把 `describeSaveState` 的参数换成 `SaveStateV2`，`tsc` 立刻在 `default` 行报错：
+
+```text
+error TS2345: Argument of type '{ status: "cancelled"; reason: string; }' is not assignable to parameter of type 'never'.
+```
+
+协议加分支时，所有漏改的状态机都会在编译期集中暴露。
 
 ---
 
-## 五、`unknown` 收窄与自定义类型守卫
+## 四、`unknown` 收窄与自定义类型守卫
 
-来自 IPC、网络或磁盘的数据统一先标注为 `unknown`，通过控制流收窄到具体类型：
-
-| 收窄方式 | 示例 | 适用目标 |
-|---|---|---|
-| `typeof` | `typeof x === 'string'` | 原始类型 |
-| 非空对象判定 | `x !== null && typeof x === 'object'` | 排除 `null`（`typeof null === 'object'`） |
-| 数组判定 | `Array.isArray(x)` | 数组（收窄为 `any[]`，建议配合元素守卫） |
-| 实例判定 | `x instanceof Error` | 内置类与自定义类实例 |
-| 属性存在性 | `'code' in x` | 收窄具备特定键的对象分支 |
-| 类型谓词 | `function isFoo(v: unknown): v is Foo` | 可复用的复合结构守卫 |
+主进程从 IPC 或磁盘读到的数据先标为 `unknown`，经过守卫函数再使用：
 
 ```ts
-export interface RpcErrorObject {
-  code: number;
-  message: string;
-  data?: unknown;
+export interface NoteDto {
+  id: string;
+  content: string;
 }
 
-export function isRpcErrorObject(value: unknown): value is RpcErrorObject {
+export function isNoteDto(v: unknown): v is NoteDto {
   return (
-    typeof value === 'object' &&
-    value !== null &&
-    'code' in value &&
-    typeof value.code === 'number' &&
-    'message' in value &&
-    typeof value.message === 'string'
+    typeof v === 'object' &&
+    v !== null &&
+    'id' in v && typeof v.id === 'string' &&
+    'content' in v && typeof v.content === 'string'
   );
 }
 
-export function formatUnknownError(err: unknown): string {
-  if (err instanceof Error) return `${err.name}: ${err.message}`;
-  if (isRpcErrorObject(err)) return `[${err.code}] ${err.message}`;
-  return String(err);
+for (const raw of [{ id: 'n1', content: 'hello' }, { id: 'n2' }, null]) {
+  console.log(isNoteDto(raw) ? `valid: ${raw.id}` : 'invalid');
 }
 ```
 
-对于字段较多或嵌套较深的载荷，使用 Zod Schema 统一完成运行时校验与类型推导，避免手写冗长的 `in` 链。
+输出：
 
----
+```text
+valid: n1
+invalid
+invalid
+```
 
-## 六、内置工具类型速查
+注意 `typeof null === 'object'`，所以对象守卫必须先写 `v !== null`。字段较多时，改用 Zod Schema 一次完成校验与类型推导。
+
+常用内置工具类型速查：
 
 ```ts
-export interface AppSettings {
-  theme: 'light' | 'dark' | 'system';
-  locale: 'zh-CN' | 'en-US';
-  autosave: boolean;
-  fontSize: number;
-}
-
-type SettingsPatch = Partial<AppSettings>;          // 所有属性变为可选
-type StrictSettings = Required<AppSettings>;        // 移除所有可选修饰符
-type FrozenSettings = Readonly<AppSettings>;        // 所有属性变为只读
-type AppearanceSettings = Pick<AppSettings, 'theme' | 'locale'>;
-type NonVisualSettings = Omit<AppSettings, 'theme' | 'fontSize'>;
-type SettingKey = keyof AppSettings;                // 'theme' | 'locale' | 'autosave' | 'fontSize'
-type SettingValue = AppSettings[keyof AppSettings]; // 'light' | 'dark' | 'system' | 'zh-CN' | 'en-US' | boolean | number
-type CountByKey = Record<string, number>;           // 字符串键字典
+interface Settings { theme: 'light' | 'dark'; fontSize: number; autosave: boolean }
+type Patch = Partial<Settings>;                  // 全部可选，适合增量更新
+type Frozen = Readonly<Settings>;                // 全部只读
+type ThemeOnly = Pick<Settings, 'theme'>;        // 挑选子集
+type Key = keyof Settings;                       // 'theme' | 'fontSize' | 'autosave'
+type Dict = Record<string, NoteDto>;             // 以 id 为键的索引表
 ```

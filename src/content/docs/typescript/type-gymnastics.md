@@ -1,122 +1,75 @@
 ---
 title: 泛型与契约类型推导
-description: 拆解泛型约束、keyof 索引访问、映射类型与 infer 条件推导，掌握 IpcArgs 参数元组推导与声明式 IPC 契约的类型生成原理。
+description: 把泛型、映射类型与 infer 直接用在 NoteDesk 的 note:save / note:progress 契约上，一份定义同时推导 Main、Preload、Renderer 三端类型。
 module: typescript
 order: 3
+badge: 契约核心
 tags: [泛型, keyof, 映射类型, infer, IpcArgs, satisfies]
 ---
 
-泛型将类型本身参数化，使同一份契约定义能够同时推导出主进程 Handler 签名与渲染层客户端签名。掌握 `extends` 约束、映射类型与 `infer` 模式匹配后，即可直接阅读并编写类型安全的跨进程契约引擎。
+Quick Start 里我们给 `note:save` 手写了三遍类型：主进程参数、Preload 接口、`window.notedesk` 声明。通道一多，改了一个字段忘了同步另一端，编译器不会报错，运行时才炸。
 
-## 一、泛型函数与 `extends` 约束
+泛型的价值是：**只在 `src/shared/` 写一次契约，三端签名全部由编译器推导出来**。
+
+![一份契约在编译期同时锁死 Main、Preload、Renderer 三端签名](/figures/typescript/ipc-type-flow.svg)
+
+下面拆解支撑这套推导的四个语法积木，最后拼出 NoteDesk 的完整契约类型。
+
+## 一、`extends` 约束与 `keyof` 索引
+
+`T extends U` 表示 `T` 至少具备 `U` 的结构，同时保留 `T` 自身的全部字段：
 
 ```ts
-export function first<T>(items: readonly T[]): T | undefined {
-  return items[0];
+export function touch<T extends { updatedAt: number }>(note: T, now: number): T {
+  return { ...note, updatedAt: now };
 }
 
-const n = first([1, 2, 3]);    // T 推导为 number，返回 number | undefined
-const s = first(['a', 'b']);   // T 推导为 string，返回 string | undefined
-
-// extends 约束 T 必须至少包含指定结构，同时保留 T 自身的完整类型
-export function touchUpdatedAt<T extends { updatedAt: number }>(entity: T, now: number): T {
-  return { ...entity, updatedAt: now };
-}
-
-const updated = touchUpdatedAt({ id: 'c-1', title: 'Plan', updatedAt: 0 }, 100);
-// 返回类型精确保留为 { id: string; title: string; updatedAt: number }
+const next = touch({ id: 'n1', title: 'Plan', updatedAt: 0 }, 100);
+console.log(next.title); // 类型精确保留 title，返回 { id: string; title: string; updatedAt: number }
 ```
 
-`T extends { updatedAt: number }` 规定了类型参数的下界。若直接写成 `(entity: { updatedAt: number })`，返回值会丢失 `id` 与 `title` 等额外字段。
-
----
-
-## 二、`keyof` 与索引访问类型
-
-`keyof T` 取对象类型的所有键组成联合类型；`T[K]` 按索引取对应属性的值类型：
+`keyof T` 取出全部键名，`T[K]` 取出对应值类型。两者配合就能把通道名和载荷绑死：
 
 ```ts
-export interface ChannelRequestMap {
-  'workspace:selectDirectory': { title?: string };
-  'system:getInfo': undefined;
-  'conversation:cancel': { conversationKey: string };
+interface NoteChannels {
+  'note:save': { content: string };
+  'note:progress': { bytes: number; percent: number };
 }
 
-export type ChannelName = keyof ChannelRequestMap;
-// 'workspace:selectDirectory' | 'system:getInfo' | 'conversation:cancel'
+declare function send<K extends keyof NoteChannels>(channel: K, payload: NoteChannels[K]): void;
 
-export type CancelPayload = ChannelRequestMap['conversation:cancel'];
-// { conversationKey: string }
-```
-
-结合泛型约束，可让编译器在调用点强制校验通道名与载荷的对应关系：
-
-```ts
-export declare function invoke<K extends ChannelName>(
-  channel: K,
-  payload: ChannelRequestMap[K],
-): Promise<unknown>;
-
-invoke('conversation:cancel', { conversationKey: 'ws-1:conversation:abc' }); // 通过
-// invoke('conversation:cancel', { title: 'x' }); // 编译报错：缺少 conversationKey
+send('note:progress', { bytes: 128, percent: 50 }); // 通过
+send('note:progress', { content: 'hi' });           // 编译报错
 ```
 
 ---
 
-## 三、映射类型（Mapped Types）
+## 二、映射类型与条件类型 `infer`
 
-映射类型通过 `[K in keyof T]` 遍历键集合并生成新对象类型，是 `Partial`、`Readonly`、`Pick` 等工具类型的底层实现：
+**映射类型** `[K in keyof T]` 遍历每个键生成新对象，还能用 `as` 改写键名。比如把 `progress` 自动变成订阅方法 `onProgress`：
 
 ```ts
-export type Mutable<T> = {
-  -readonly [K in keyof T]-?: T[K];
-};
-
-// 使用 as 子句重映射键名：将 'system:ping' 转换为 onSystemPing
-export type EventListeners<E extends Record<string, unknown>> = {
-  [K in keyof E as `on${Capitalize<string & K>}`]: (
-    listener: (payload: E[K]) => void,
-  ) => () => void;
+type Subscriptions<E> = {
+  [K in keyof E as `on${Capitalize<string & K>}`]: (cb: (data: E[K]) => void) => () => void;
 };
 ```
 
-- `+?` / `-?`：添加或移除可选修饰符。
-- `+readonly` / `-readonly`：添加或移除只读修饰符。
-- `as NewKey`：在遍历过程中改写键名，配合模板字面量类型 `` `on${Capitalize<...>}` `` 自动生成订阅方法名。
+**条件类型** `T extends U ? X : Y` 配合 `infer` 从已有类型里提取局部。IPC 中有些方法不需要参数，用元组包裹判断即可让无参方法直接写成 `api.loadNote()`：
+
+```ts
+export type IpcArgs<Payload> = [Payload] extends [void | undefined] ? [] : [payload: Payload];
+
+type LoadArgs = IpcArgs<void>;               // []
+type SaveArgs = IpcArgs<{ content: string }>; // [payload: { content: string }]
+```
+
+用 `[Payload]` 包一层是为了关闭联合类型的分配律，确保 `void` 整体命中空元组 `[]`。
 
 ---
 
-## 四、条件类型与 `infer` 推导
+## 三、完整实战：NoteDesk 契约类型引擎
 
-条件类型的形式为 `T extends U ? X : Y`；`infer` 在匹配位置声明待推导的类型变量：
-
-```ts
-// 提取异步函数的解包返回类型
-export type AsyncResult<T> = T extends (...args: never[]) => Promise<infer R> ? R : never;
-
-type Info = AsyncResult<() => Promise<{ platform: string }>>; // { platform: string }
-```
-
-### 实战：无参方法的参数元组推导 `IpcArgs<Payload>`
-
-IPC 方法中，部分命令不需要参数（`void`），其余命令需要传入一个请求对象。通过**元组包裹防分配**的条件类型，可以让无参方法直接写为 `api.ping()`，有参方法写为 `api.selectDirectory(req)`：
-
-```ts
-export type IpcArgs<Payload> = [Payload] extends [void | undefined]
-  ? []
-  : [payload: Payload];
-
-type PingArgs = IpcArgs<void>;                     // []
-type SelectArgs = IpcArgs<{ title?: string }>;     // [payload: { title?: string }]
-```
-
-> **为何用 `[Payload] extends [void | undefined]` 包裹**：条件类型作用于裸联合类型时会触发**分配律**（逐项分发）。元组包裹将 `Payload` 视为整体判断，确保 `void` 精确映射为空元组 `[]`。
-
----
-
-## 五、完整实战：从声明式契约自动推导双端 API
-
-以下模式是 `electron/ipc-bridge` 章节声明式契约引擎的类型核心：定义一次 `commands` 与 `events`，自动推导出主进程实现签名与 Preload 暴露给渲染层的冻结 API。
+定义 `CommandDef` / `EventDef` 承载类型信息，再从它们反推 Preload 与 Main 的函数签名：
 
 ```ts
 // src/shared/ipc-types.ts
@@ -140,12 +93,11 @@ export interface ContractShape {
   events: Record<string, EventDef>;
 }
 
-// 从定义中提取请求、响应与事件载荷类型
 export type ReqOf<D> = D extends CommandDef<infer Req, unknown> ? Req : never;
 export type ResOf<D> = D extends CommandDef<unknown, infer Res> ? Awaited<Res> : never;
 export type PayloadOf<D> = D extends EventDef<infer P> ? P : never;
 
-// 1. 渲染层 / Preload 侧 API：命令返回 Promise，事件订阅返回取消函数
+// 渲染层：命令返回 Promise，事件生成 onXxx 并返回退订函数
 export type PreloadApi<C extends ContractShape> = {
   readonly [K in keyof C['commands']]: (...args: IpcArgs<ReqOf<C['commands'][K]>>) => Promise<ResOf<C['commands'][K]>>;
 } & {
@@ -154,7 +106,7 @@ export type PreloadApi<C extends ContractShape> = {
   ) => () => void;
 };
 
-// 2. 主进程 Handler 表：接收校验后的请求与调用上下文
+// 主进程：接收校验后的请求与调用方上下文
 export type MainHandlers<C extends ContractShape, Ctx = unknown> = {
   [K in keyof C['commands']]: (
     req: ReqOf<C['commands'][K]>,
@@ -163,79 +115,39 @@ export type MainHandlers<C extends ContractShape, Ctx = unknown> = {
 };
 ```
 
-定义具体契约：
+用 `as const satisfies` 声明 NoteDesk 契约，既校验结构又保留字面量类型：
 
 ```ts
-// src/shared/workspace-ipc-contract.ts
-import { z } from 'zod';
-import {
-  type CommandDef,
-  type ContractShape,
-  type EventDef,
-  type MainHandlers,
-  type PreloadApi,
-} from './ipc-types';
+// src/shared/note-contract.ts
+import { command, event } from './ipc-contract';
+import type { ContractShape, PreloadApi } from './ipc-types';
 
-export interface SelectDirectoryRequest {
-  title?: string;
-}
-
-export interface DirectorySelection {
-  canceled: boolean;
-  path: string | null;
-}
-
-export interface WorkspaceChangedEvent {
-  path: string;
-  openedAt: number;
-}
-
-export function command<Req, Res>(channel: string): CommandDef<Req, Res> {
-  return { kind: 'command', channel };
-}
-
-export function event<Payload>(channel: string): EventDef<Payload> {
-  return { kind: 'event', channel };
-}
-
-export const workspaceContract = {
+export const noteContract = {
   commands: {
-    ping: command<void, { pong: true }>('system:ping'),
-    selectDirectory: command<SelectDirectoryRequest, DirectorySelection>('workspace:selectDirectory'),
+    loadNote: command<void, { content: string; filePath: string }>('note:load'),
+    saveNote: command<{ content: string }, { filePath: string; bytes: number }>('note:save'),
   },
   events: {
-    workspaceChanged: event<WorkspaceChangedEvent>('workspace:changed'),
+    progress: event<{ bytes: number; percent: number }>('note:progress'),
   },
 } as const satisfies ContractShape;
 
-export type WorkspacePreloadApi = PreloadApi<typeof workspaceContract>;
-export type WorkspaceMainHandlers = MainHandlers<typeof workspaceContract, { windowId: number }>;
+export type NoteApi = PreloadApi<typeof noteContract>;
 ```
 
-消费方获得完整的参数与返回值检查：
+现在渲染层传错字段，`tsc` 会给出精确报错：
 
 ```ts
-declare const api: WorkspacePreloadApi;
+declare const api: NoteApi;
 
-export async function demo(): Promise<void> {
-  const pong = await api.ping(); // 无参调用，返回 { pong: true }
-  const picked = await api.selectDirectory({ title: '选择工作区' });
-  const unsubscribe = api.onWorkspaceChanged((event) => {
-    console.log(event.path, pong.pong, picked.path);
-  });
-  unsubscribe();
-}
+await api.saveNote({ text: 123 });
 ```
 
-> **`satisfies` 的价值**：`as const satisfies ContractShape` 在编译期校验对象符合契约结构，同时保留每个键的精确字面量类型与 `Req` / `Res` 泛型实参；若改用 `: ContractShape` 注解，具体键名与载荷类型会被擦宽为 `unknown`。
+`tsc` 输出：
 
----
+```text
+error TS2345: Argument of type '{ text: number; }' is not assignable to parameter of type '{ content: string; }'.
+  Object literal may only specify known properties, and 'text' does not exist in type '{ content: string; }'.
+```
 
-## 六、复杂类型阅读法
-
-遇到长泛型表达式时，按以下顺序拆解：
-
-1. **定位外层容器**：先区分是 `Promise<...>`、`Record<K, V>` 还是映射对象 `{ [K in ...]: ... }`。
-2. **检查泛型约束**：确认 `extends` 左侧参数允许代入的范围。
-3. **代入具体字面量**：将 `typeof workspaceContract` 代入，逐层展开 `keyof`、`ReqOf<...>` 与 `IpcArgs<...>`。
-4. **利用类型测试验证**：在编辑器中声明 `type Probe = ...` 或将值赋给预期类型，借助编译器报错信息确认展开结果。
+把 `{ text: 123 }` 改成 `{ content: '# Hello' }`，返回值自动推导为 `{ filePath: string; bytes: number }`，事件订阅 `api.onProgress((p) => p.percent)` 也直接获得补全。

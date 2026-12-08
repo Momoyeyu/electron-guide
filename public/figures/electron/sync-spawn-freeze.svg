@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="490" viewBox="0 0 960 490" role="img" aria-labelledby="title desc">
+<title id="title">主线程同步 spawn 为何在 Windows 上引发整窗白屏</title>
+<desc id="desc">上方时间线中，主进程调用 execFileSync 后被安全软件 EDR 扫描挂起数秒，事件循环完全冻结，并发创建的 WebContentsView 导航事件与 IPC 全部卡死导致白屏。下方改用异步 spawn 后主线程立即归还事件循环，视图流畅加载。</desc>
+<style>
+:root{--paper:#fcfcfa;--panel:#f2f5f9;--soft:#edf1f6;--card:#ffffff;--ink:#23303e;--muted:#5c6c7d;--line:#68788a;--edge:#cfd9e3;--blue:#dceafa;--blue-ink:#245999;--purple:#e9e3f7;--purple-ink:#5f4696;--teal:#d7eee9;--teal-ink:#236c63;--green:#dff0e4;--green-ink:#2c6e49;--amber:#f7ebd6;--amber-ink:#8c5d1c;--rose:#f7dfe4;--rose-ink:#a33b49;--gray:#e9eef4}
+@media(prefers-color-scheme:dark){:root{--paper:#181d26;--panel:#202735;--soft:#252e3e;--card:#1c2330;--ink:#e6ecf4;--muted:#9fb0c3;--line:#8ea1b8;--edge:#374459;--blue:#1f3552;--blue-ink:#7cb6f7;--purple:#31294a;--purple-ink:#bda8f5;--teal:#1d3d3b;--teal-ink:#74d1c4;--green:#203c2f;--green-ink:#7fd4a4;--amber:#43341f;--amber-ink:#e6bc74;--rose:#45252e;--rose-ink:#f29aa6;--gray:#283140}}
+text{font-family:'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',Helvetica,Arial,sans-serif;fill:var(--ink);font-size:15px}
+.eyebrow{font-size:13px;font-weight:650;fill:var(--muted);letter-spacing:1.3px}
+.title{font-size:23px;font-weight:700;letter-spacing:.2px}
+.lead{font-size:14px;fill:var(--muted)}
+.panel-title{font-size:14px;font-weight:650;fill:var(--muted)}
+.tt{font-size:15.5px;font-weight:650}
+.ts{font-size:13px;fill:var(--muted)}
+.mono{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:13px}
+.mono-sm{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:12px;fill:var(--muted)}
+.badge{font-size:12px;font-weight:650}
+.foot{font-size:13.5px;fill:var(--muted)}
+.paper{fill:var(--paper)}
+.panel{fill:var(--panel);stroke:var(--edge);stroke-width:1.2}
+.zone{fill:none;stroke:var(--line);stroke-width:1.3;stroke-dasharray:6 5;opacity:.75}
+.bx{stroke:var(--line);stroke-width:1.35}
+.bx-strong{stroke-width:2}
+.f-card{fill:var(--card)}.f-soft{fill:var(--soft)}.f-gray{fill:var(--gray)}
+.f-blue{fill:var(--blue)}.f-purple{fill:var(--purple)}.f-teal{fill:var(--teal)}
+.f-green{fill:var(--green)}.f-amber{fill:var(--amber)}.f-rose{fill:var(--rose)}
+.s-blue{stroke:var(--blue-ink)}.s-green{stroke:var(--green-ink)}.s-purple{stroke:var(--purple-ink)}.s-amber{stroke:var(--amber-ink)}.s-rose{stroke:var(--rose-ink)}.s-teal{stroke:var(--teal-ink)}
+.t-blue{fill:var(--blue-ink)}.t-green{fill:var(--green-ink)}.t-purple{fill:var(--purple-ink)}.t-amber{fill:var(--amber-ink)}.t-rose{fill:var(--rose-ink)}.t-teal{fill:var(--teal-ink)}
+.wire{fill:none;stroke:var(--line);stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.ar{fill:none;stroke:var(--line);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah)}
+.ar-blue{fill:none;stroke:var(--blue-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-blue)}
+.ar-green{fill:none;stroke:var(--green-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-green)}
+.ar-purple{fill:none;stroke:var(--purple-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-purple)}
+.ar-amber{fill:none;stroke:var(--amber-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-amber)}
+.ar-rose{fill:none;stroke:var(--rose-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-rose)}
+.dash{stroke-dasharray:5 4}
+.halo{fill:none;stroke:var(--paper);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+.halo-panel{fill:none;stroke:var(--panel);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--line)"/></marker>
+<marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--blue-ink)"/></marker>
+<marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--green-ink)"/></marker>
+<marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--purple-ink)"/></marker>
+<marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--amber-ink)"/></marker>
+<marker id="ah-rose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--rose-ink)"/></marker>
+<pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--rose-ink)" stroke-opacity=".22" stroke-width="1.3"/></pattern>
+<pattern id="hatch-muted" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--line)" stroke-opacity=".2" stroke-width="1.2"/></pattern>
+</defs>
+<rect x="0.0" y="0.0" width="960.0" height="490.0" rx="14" class="paper"/>
+<text x="32.0" y="34.0" class="eyebrow" text-anchor="start">11 / MAIN THREAD PERFORMANCE</text>
+<text x="32.0" y="65.0" class="title" text-anchor="start">主线程同步 spawn 为何在 Windows 上引发整窗白屏</text>
+<text x="32.0" y="89.0" class="lead" text-anchor="start">Windows 安全软件拦截子进程时，同步调用会冻结整个主进程事件循环；异步 spawn 零卡顿</text>
+<rect x="32.0" y="114.0" width="896.0" height="152.0" rx="12" class="panel"/>
+<text x="50.0" y="140.0" class="panel-title" text-anchor="start">✗ 主线程调用 execFileSync / spawnSync（触发 Windows 启动白屏）</text>
+<text x="112.0" y="178.0" class="ts" text-anchor="end">Main 线程</text>
+<text x="112.0" y="234.0" class="ts" text-anchor="end">视图 / EDR</text>
+<rect x="130.0" y="154.0" width="128.0" height="38.0" rx="9" class="bx f-blue s-blue"/>
+<text x="194.0" y="178.5" class="tt" text-anchor="middle">启动视图导航</text>
+<rect x="258.0" y="154.0" width="444.0" height="38.0" rx="8" class="bx f-rose s-rose"/>
+<rect x="258.0" y="154.0" width="444.0" height="38.0" rx="8" class="bx f-card" fill="url(#hatch)"/>
+<text x="480.0" y="178.0" class="badge t-rose" text-anchor="middle">事件循环彻底卡死（等待同步子进程返回）</text>
+<rect x="702.0" y="154.0" width="200.0" height="38.0" rx="9" class="bx f-rose s-rose"/>
+<text x="802.0" y="178.5" class="tt" text-anchor="middle">导航超时 · 窗口白屏</text>
+<rect x="258.0" y="212.0" width="444.0" height="34.0" rx="9" class="bx f-amber s-amber"/>
+<text x="480.0" y="234.5" class="tt" text-anchor="middle">杀软 / EDR 深度扫描外部进程（耗时 1.5s ~ 8s）</text>
+<path d="M702 212 V194" class="ar-rose"/>
+<rect x="32.0" y="286.0" width="896.0" height="152.0" rx="12" class="panel"/>
+<text x="50.0" y="312.0" class="panel-title" text-anchor="start">✓ 改用异步 spawn / worker_threads（主线程事件循环始终畅通）</text>
+<text x="104.0" y="350.0" class="ts" text-anchor="end">Main 线程</text>
+<text x="104.0" y="406.0" class="ts" text-anchor="end">子进程 / OS</text>
+<rect x="116.0" y="326.0" width="158.0" height="38.0" rx="9" class="bx f-purple s-purple"/>
+<text x="195.0" y="350.5" class="tt" text-anchor="middle">spawn() 立刻返回</text>
+<rect x="296.0" y="326.0" width="206.0" height="38.0" rx="9" class="bx f-green s-green"/>
+<text x="399.0" y="350.5" class="tt" text-anchor="middle">加载 app://bundle 首屏 ✓</text>
+<rect x="524.0" y="326.0" width="164.0" height="38.0" rx="9" class="bx f-blue s-blue"/>
+<text x="606.0" y="350.5" class="tt" text-anchor="middle">响应点击与 IPC ✓</text>
+<rect x="710.0" y="326.0" width="194.0" height="38.0" rx="9" class="bx f-teal s-teal"/>
+<text x="807.0" y="350.5" class="tt" text-anchor="middle">接收子进程输出事件</text>
+<rect x="258.0" y="384.0" width="452.0" height="34.0" rx="9" class="bx f-amber s-amber"/>
+<text x="484.0" y="406.5" class="tt" text-anchor="middle">子进程独立运行，即便被 EDR 扫描也不阻塞主线程</text>
+<path d="M274 345 H296" class="ar"/>
+<path d="M502 345 H524" class="ar"/>
+<path d="M688 345 H710" class="ar"/>
+<path d="M710 384 V364" class="ar-green"/>
+<text x="480.0" y="470.0" class="foot" text-anchor="middle">架构静态门禁（check-architecture.mjs）应直接禁止在 src/main/** 中出现 *Sync 子进程调用</text>
+</svg>

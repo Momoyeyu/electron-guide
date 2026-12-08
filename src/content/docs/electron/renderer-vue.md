@@ -1,198 +1,116 @@
 ---
 title: 渲染层实战：Vue 3、分层状态生命周期与流式 UI
-description: 掌握 Vue 3 script setup 与响应式机制、渲染层领域分层、三级状态生命周期、单调 eventTick 状态调和器、高频流式投影模型与无闪烁主题/双层 i18n。
+description: 把 NoteDesk 界面升级为 Vue 3 组件，跑通慢快照覆盖竞态复现与 eventTick 调和，落地流式 snapshot/delta 投影、共享引用计数与无闪烁主题。
 module: electron
 order: 3
 badge: 高频实战
-tags: [Vue 3, Composable, 状态生命周期, eventTick, 流式 UI, 设计 Token, i18n]
+tags: [Vue 3, Composable, eventTick, 流式 UI, 设计 Token, i18n]
 ---
 
-渲染层负责将跨进程状态映射为交互界面。Vue 3 通过基于 `Proxy` 的响应式依赖追踪自动完成局部 DOM 更新；工业级桌面界面在此基础上叠加明确的领域分层、状态生命周期边界、竞态调和器与流式增量投影。
+Quick Start 用 `document.querySelector` 手动改 DOM，只有两个元素时很轻。加上保存状态、字数统计、目录切换和流式 AI 摘要后，手动同步 DOM 很快就会漏改分支。
 
-## 一、Vue 3 `<script setup lang="ts">` 核心机制
+Vue 3 用响应式系统自动追踪依赖：你只改状态，框架负责局部更新界面。
 
-### 1. 单文件组件（SFC）三段结构
+## 一、35 行把 NoteDesk 升级为 Vue 3 组件
 
-`.vue` 文件将逻辑、模板与局部样式集中在同一编译单元。`<script setup>` 中的顶层变量、函数与导入直接暴露给 `<template>`：
+安装 `vue` 与 `@vitejs/plugin-vue` 并在 `electron.vite.config.ts` 的 `renderer.plugins` 中加入 `vue()`，新建 `src/renderer/src/NoteEditor.vue`：
 
 ```vue
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 
-// 1. Props：父组件传入的只读输入；Emits：向父组件派发的类型化事件
-const props = defineProps<{ conversationKey: string; readonly?: boolean }>();
-const emit = defineEmits<{ submitted: [text: string] }>();
+const props = defineProps<{ noteId: string }>();
+const emit = defineEmits<{ saved: [bytes: number] }>();
 
-// 2. 响应式状态 ref：脚本内通过 .value 读写，模板中自动解包
 const draft = ref('');
-const sending = ref(false);
+const filePath = ref('');
+const saving = ref(false);
+const charCount = computed(() => draft.value.length);
+const canSave = computed(() => !saving.value && draft.value.trim().length > 0);
 
-// 3. 派生状态 computed：缓存计算结果，仅在依赖变化时重算
-const canSubmit = computed(() => !props.readonly && !sending.value && draft.value.trim().length > 0);
-
-// 4. watch：监听状态变化并执行副作用（切换会话时清空草稿）
-watch(
-  () => props.conversationKey,
-  () => {
-    draft.value = '';
-  },
-);
-
-async function onSubmit(): Promise<void> {
-  if (!canSubmit.value) return;
-  const text = draft.value.trim();
-  sending.value = true;
+async function onSave(): Promise<void> {
+  if (!canSave.value) return;
+  saving.value = true;
   try {
-    emit('submitted', text);
-    draft.value = '';
+    const res = await window.notedesk.saveNote(draft.value);
+    filePath.value = res.filePath;
+    emit('saved', res.bytes);
   } finally {
-    sending.value = false;
+    saving.value = false;
   }
 }
 
-onMounted(() => console.log('composer mounted'));
-onUnmounted(() => console.log('composer unmounted'));
+onMounted(async () => {
+  const note = await window.notedesk.loadNote();
+  draft.value = note.content;
+  filePath.value = note.filePath;
+});
 </script>
 
 <template>
-  <form class="flex gap-sm" @submit.prevent="onSubmit">
-    <input v-model="draft" :disabled="readonly" placeholder="输入消息" class="bg-surface text-primary rounded-md" />
-    <button type="submit" :disabled="!canSubmit" class="bg-accent text-on-accent rounded-md">发送</button>
-  </form>
+  <section class="p-md">
+    <textarea v-model="draft" rows="12" class="w-full bg-surface text-label-primary rounded-md" />
+    <div class="flex items-center gap-sm">
+      <button :disabled="!canSave" class="bg-accent text-on-accent rounded-md" @click="onSave">保存</button>
+      <span>{{ charCount }} 字 · {{ filePath }}</span>
+    </div>
+  </section>
 </template>
 ```
 
-### 2. 4 类高频模板指令
+四个语法点直接对应代码：`ref` 在脚本里用 `.value` 读写、模板里自动解包；`computed` 缓存派生值；`v-model` 双向绑定输入框；`:disabled` 与 `@click` 分别是 `v-bind` 和 `v-on` 的简写。
 
-| 写法 | 语义 | 工程要点 |
-|---|---|---|
-| `{{ expr }}` | 文本插值 | 自动 HTML 转义防 XSS；避免使用 `v-html` 渲染未消毒内容 |
-| `:prop="expr"`（`v-bind`） | 动态绑定 DOM 属性或子组件 Prop | 如 `:disabled="!canSubmit"`、` :key="item.id"` |
-| `@event="fn"`（`v-on`） | 监听 DOM 或组件 `emit` 事件 | 如 `@click="onSubmit"`、`@submit.prevent="onSubmit"` |
-| `v-if` / `v-for` / `v-model` | 条件挂载 / 列表渲染 / 双向绑定 | `v-for` 必须使用稳定唯一 `:key`，禁止用数组下标 |
-
-### 3. Composable（组合式函数）的本质
-
-以 `use` 开头的 `.ts` 函数，内部组合 `ref` / `computed` / `watch` / 生命周期钩子，将有状态逻辑从 `.vue` 视图中剥离。视图只负责模板声明，状态转移、事件聚合与竞态守卫可在 Node 环境下直接用 Vitest 测试。
+以 `use` 开头的普通 TS 函数（Composable）可以把状态逻辑从 `.vue` 中抽出来，直接用 Vitest 测试。
 
 ---
 
-## 二、渲染层领域分层拓扑
+## 二、渲染层分层与三种状态生命周期
 
-本地工作台运行在 `app://bundle` 独立 Origin 下，目录按职责严格划分：
+目录按职责拆成四层，页面只负责装配：
 
-```text
-src/renderer/src/
-├── pages/                     # 页面壳：仅做组件装配、生命周期接线与跨领域编排
-├── features/<domain>/         # 按业务域划分（conversations / workspace / runtime / settings）
-│   ├── api/                   # 对外公开入口（按需导出，禁止急切加载全部 UI 的 barrel）
-│   ├── model/                 # 状态模型、事件聚合、调和器（纯 TS，零 Vue SFC 依赖）
-│   └── ui/                    # 领域私有 Vue 组件
-├── bridges/                   # 唯一跨进程出口：封装 window.desktopApi，统一异常转换与 Mock 锚点
-├── composables/               # 跨域复用 Composable（引用计数共享、请求守卫）
-├── i18n/                      # 双层惰性多语言字典
-└── styles/                    # 全局 CSS 变量、Tailwind @theme 与 Teleport 浮层样式
-```
+- `pages/`：组装组件、安装订阅、做跨领域接线。
+- `features/<domain>/{api,model,ui}/`：`model/` 放纯 TS 状态与事件聚合，不依赖 `.vue`，方便单测。
+- `bridges/`：唯一跨进程出口，封装 `window.notedesk` 与异常转换。
+- `composables/`、`i18n/`、`styles/`：跨域复用逻辑、字典与全局 Token。
 
----
+改状态前先定好它活多久：
 
-## 三、三种状态生命周期层级与完整模板
-
-修改状态前先明确其所有者与存活周期：
-
-| 层级 | 典型场景 | 生命周期规则 |
+| 层级 | 典型状态 | 释放规则 |
 |---|---|---|
-| **1. 组件 / 页签实例级** | 输入框草稿、下拉展开态、单个连接面板 | 每次组件挂载创建独立状态；`onUnmounted` 释放订阅与计时器 |
-| **2. 会话实例级** | 对话消息流、当前 Turn 执行态、会话内上下文缓存 | 随 `conversationKey` 切换重置执行态；「清空内容 `clear`」与「切换会话 `switchSession`」重置范围严格区分 |
-| **3. 模块共享 + 引用计数级** | 侧栏会话列表、全局运行时连接状态 | 首个消费者挂载时订阅并水合；最后一个消费者卸载时退订并递增代际使在途请求失效 |
+| 组件 / 页签实例级 | 草稿、下拉展开态、单次搜索 | `onUnmounted` 取消在途请求与订阅 |
+| 会话实例级 | 当前笔记正文、流式缓冲、`turnId` | 区分「清空 `clear`」与「切换 `switchSession`」 |
+| 模块共享 + 引用计数 | 侧栏笔记列表、运行时连接状态 | 首个挂载订阅水合，最后卸载退订并使代际失效 |
 
-### 1. 组件 / 页签实例级：带竞态守卫的请求
-
-```ts
-// src/renderer/src/composables/useGuardedRequest.ts
-import { onUnmounted, ref, type Ref } from 'vue';
-
-export function useGuardedRequest<TInput, TOutput>(
-  fetcher: (input: TInput, signal: AbortSignal) => Promise<TOutput>,
-) {
-  const data = ref<TOutput | null>(null) as Ref<TOutput | null>;
-  const loading = ref(false);
-  const error = ref<string | null>(null);
-  let latestTick = 0;
-  let controller: AbortController | null = null;
-
-  async function execute(input: TInput): Promise<void> {
-    const tick = ++latestTick;
-    controller?.abort();
-    controller = new AbortController();
-    loading.value = true;
-    error.value = null;
-    try {
-      const result = await fetcher(input, controller.signal);
-      if (tick === latestTick) data.value = result;
-    } catch (err) {
-      if (tick !== latestTick || (err instanceof Error && err.name === 'AbortError')) return;
-      error.value = err instanceof Error ? err.message : String(err);
-    } finally {
-      if (tick === latestTick) loading.value = false;
-    }
-  }
-
-  onUnmounted(() => {
-    latestTick += 1;
-    controller?.abort();
-  });
-
-  return { data, loading, error, execute };
-}
-```
-
-### 2. 会话实例级：`clear` 与 `switchSession` 的区分
-
-会话实例持有两类状态：**对话执行状态**（消息、流式缓冲、当前 `turnId`）与**跨对话观察索引**（如已读位置、插件名称缓存）。清空当前对话仅重置前者；切换会话需同时取消在途流并重置会话级上下文：
+### 1. 会话实例级：`clear` 与 `switchSession` 分开写
 
 ```ts
-export function createConversationSession(initialKey: string) {
-  let conversationKey = initialKey;
-  let activeTurnId: string | null = null;
+export function createNoteSession(initialId: string) {
+  let noteId = initialId;
   let generation = 0;
-  let abortController: AbortController | null = null;
-  const messages: string[] = [];
-  const readMarkers = new Map<string, number>();
+  let inflight: AbortController | null = null;
+  let text = '';
+  const cursorHistory = new Map<string, number>();
 
-  function cancelInFlight(): void {
+  const abortCurrent = (): void => {
     generation += 1;
-    abortController?.abort();
-    abortController = null;
-    activeTurnId = null;
-  }
+    inflight?.abort();
+    inflight = null;
+  };
 
   return {
-    /** 清空当前会话正文：保留会话身份与跨会话观察缓存 */
-    clear(): void {
-      cancelInFlight();
-      messages.length = 0;
+    clear() { abortCurrent(); text = ''; },                    // 保留 noteId 与光标记录
+    switchSession(next: string) {                              // 全部重置
+      abortCurrent(); text = ''; cursorHistory.clear(); noteId = next;
     },
-    /** 切换到另一会话：重置正文、执行代际与当前会话绑定的观察状态 */
-    switchSession(nextKey: string): void {
-      cancelInFlight();
-      messages.length = 0;
-      readMarkers.clear();
-      conversationKey = nextKey;
-    },
-    get key(): string {
-      return conversationKey;
-    },
-    get generation(): number {
-      return generation;
-    },
+    get id() { return noteId; },
+    get generation() { return generation; },
   };
 }
 ```
 
-### 3. 模块共享 + 引用计数级：`createSharedComposable`
+### 2. 模块共享 + 引用计数：`createSharedComposable`
 
-侧栏、标题栏与设置面板可能同时消费会话列表。使用工厂创建带引用计数的共享 Composable，确保任意时刻只有一份 IPC 订阅，且在无消费者时彻底释放：
+侧栏和工具栏同时消费笔记列表时，只保留一份 IPC 订阅：
 
 ```ts
 // src/renderer/src/composables/createSharedComposable.ts
@@ -201,44 +119,35 @@ import { onMounted, onUnmounted } from 'vue';
 export interface SharedResource<T> {
   state: T;
   start(generation: number): void | (() => void) | Promise<void | (() => void)>;
-  isCurrent(generation: number): boolean;
 }
 
-export function createSharedComposable<T>(createResource: () => SharedResource<T>): () => T {
+export function createSharedComposable<T>(factory: () => SharedResource<T>): () => T {
   let resource: SharedResource<T> | null = null;
-  let refCount = 0;
+  let refs = 0;
   let generation = 0;
-  let cleanup: (() => void) | void;
   let startSeq = 0;
+  let cleanup: (() => void) | void;
 
   return function useShared(): T {
-    if (!resource) {
-      resource = createResource();
-      generation = 0;
-    }
+    resource ??= factory();
     const current = resource;
 
     onMounted(() => {
-      refCount += 1;
-      if (refCount === 1) {
-        const gen = generation;
+      refs += 1;
+      if (refs === 1) {
         const seq = ++startSeq;
-        void Promise.resolve(current.start(gen)).then((dispose) => {
-          // 若在 start 异步完成前已全部卸载，立即执行刚返回的清理函数
-          if (seq !== startSeq) {
-            dispose?.();
-          } else {
-            cleanup = dispose;
-          }
+        void Promise.resolve(current.start(generation)).then((dispose) => {
+          if (seq !== startSeq) dispose?.();
+          else cleanup = dispose;
         });
       }
     });
 
     onUnmounted(() => {
-      refCount = Math.max(0, refCount - 1);
-      if (refCount === 0) {
+      refs = Math.max(0, refs - 1);
+      if (refs === 0) {
         startSeq += 1;
-        generation += 1; // 递增代际：所有在途拉取结果自动作废
+        generation += 1; // 在途请求代际失效，返回结果直接丢弃
         cleanup?.();
         cleanup = undefined;
       }
@@ -251,225 +160,107 @@ export function createSharedComposable<T>(createResource: () => SharedResource<T
 
 ---
 
-## 四、冷启动 `whenReady` 守卫与单调 `eventTick` 状态调和器
+## 三、竞态实测：慢快照覆盖新事件与 `eventTick` 调和
 
-### 两类经典竞态
+NoteDesk 冷启动时，页面挂载后先订阅状态推送，再调 `getStatus()` 拉快照。如果快照请求发出时是 `connecting`，返回前主进程已推送 `ready`，慢返回的旧快照就会把界面改回「连接中」。
 
-1. **冷启动未就绪**：工作台挂载时主进程与 Runtime Kernel 的 WebSocket 尚未握手，立即拉取会报连接未就绪。
-2. **快照与实时事件竞态**：
-   - 先 `await getStatus()` 再订阅 → 拉取期间的跳变丢失；
-   - 先订阅再 `await getStatus()` → 慢返回的旧快照覆盖已到达的新事件。
+![「先订阅、再拉快照」的慢回包竞态与单调 eventTick 调和](/figures/electron/race-reconciler.svg)
 
-### 完整实现：`createStatusReconciler`
+把下面这段保存为 `race.mjs` 直接运行，对比有无守卫的结果：
 
-在「先订阅、再拉快照」的基础上引入单调递增 `eventTick`：每收到一次实时推送即推进版本号；快照发起时记录 `tickAtRequest`，返回时若版本号已变化，说明快照已过时，直接丢弃。
+```js
+let resolveSnapshot;
+const slowSnapshot = new Promise((r) => { resolveSnapshot = r; });
+
+// ❌ 无守卫：快照返回时不检查期间是否有新事件
+let rawUI = 'unknown';
+let rawTick = 0;
+const applyRaw = (s) => { rawTick++; rawUI = s; };
+async function syncRaw() { rawUI = await slowSnapshot; }
+
+// ✅ eventTick 调和器：拉取在途期间 tick 变了就丢弃快照
+let guardedUI = 'unknown';
+let eventTick = 0;
+const applyGuarded = (s) => { eventTick++; guardedUI = s; };
+async function syncGuarded() {
+  const tickAtRequest = eventTick;
+  const snap = await slowSnapshot;
+  if (eventTick === tickAtRequest) guardedUI = snap;
+}
+
+const p1 = syncRaw();
+const p2 = syncGuarded();
+applyRaw('ready');
+applyGuarded('ready');
+console.log('推送事件后:', { rawUI, guardedUI });
+resolveSnapshot('connecting');
+await Promise.all([p1, p2]);
+console.log('慢快照返回后:', { rawUI, guardedUI });
+```
+
+输出：
+
+```text
+推送事件后: { rawUI: 'ready', guardedUI: 'ready' }
+慢快照返回后: { rawUI: 'connecting', guardedUI: 'ready' }
+```
+
+冷启动还有第二个坑：挂载时 WebSocket 尚未握手，直接拉快照会报错。完整调和器用 `whenReady()` 等待首个 `ready` 事件再发起快照：
 
 ```ts
 // src/renderer/src/features/runtime/model/status-reconciler.ts
-export type ConnectionPhase = 'connecting' | 'ready' | 'unavailable' | 'transitioning';
-
-export interface RuntimeStatus {
-  phase: ConnectionPhase;
-  generation: number;
-  detail?: string;
-}
-
-export interface StatusReconcilerDeps<T> {
+export interface ReconcilerDeps<T> {
   fetchSnapshot: () => Promise<T>;
-  subscribe: (onEvent: (value: T) => void) => () => void;
-  isReady: (value: T) => boolean;
-  onChange: (value: T) => void;
+  subscribe: (onEvent: (v: T) => void) => () => void;
+  isReady: (v: T) => boolean;
+  onChange: (v: T) => void;
 }
 
-export function createStatusReconciler<T>(deps: StatusReconcilerDeps<T>) {
+export function createStatusReconciler<T>(deps: ReconcilerDeps<T>) {
   let eventTick = 0;
-  let latestValue: T | null = null;
-  let unsubscribe: (() => void) | null = null;
-  let syncPromise: Promise<void> | null = null;
-  let readyWaiters: Array<() => void> = [];
+  let latest: T | null = null;
+  let waiters: Array<() => void> = [];
   let disposed = false;
+  let stop: (() => void) | null = null;
 
-  function applyEvent(value: T): void {
+  const notifyIfReady = (v: T): void => {
+    if (deps.isReady(v) && waiters.length > 0) {
+      const all = waiters;
+      waiters = [];
+      all.forEach((r) => r());
+    }
+  };
+
+  const applyEvent = (v: T): void => {
     if (disposed) return;
     eventTick += 1;
-    latestValue = value;
-    deps.onChange(value);
-    if (deps.isReady(value) && readyWaiters.length > 0) {
-      const waiters = readyWaiters;
-      readyWaiters = [];
-      for (const resolve of waiters) resolve();
-    }
-  }
-
-  async function syncFromSnapshot(): Promise<void> {
-    if (disposed) return;
-    const tickAtRequest = eventTick;
-    const snapshot = await deps.fetchSnapshot();
-    if (disposed) return;
-    // 拉取在途期间有实时事件到达：快照已过时，以实时事件为准
-    if (eventTick === tickAtRequest) {
-      latestValue = snapshot;
-      deps.onChange(snapshot);
-      if (deps.isReady(snapshot) && readyWaiters.length > 0) {
-        const waiters = readyWaiters;
-        readyWaiters = [];
-        for (const resolve of waiters) resolve();
-      }
-    }
-  }
-
-  return {
-    /** 1. 先订阅实时事件，2. 若当前未就绪则等待 ready，3. 发起快照调和 */
-    start(): void {
-      unsubscribe = deps.subscribe(applyEvent);
-      syncPromise = this.whenReady()
-        .then(() => syncFromSnapshot())
-        .catch(() => undefined);
-    },
-
-    whenReady(): Promise<void> {
-      if (latestValue && deps.isReady(latestValue)) return Promise.resolve();
-      return new Promise((resolve) => readyWaiters.push(resolve));
-    },
-
-    refresh(): Promise<void> {
-      return syncFromSnapshot();
-    },
-
-    async dispose(): Promise<void> {
-      disposed = true;
-      unsubscribe?.();
-      unsubscribe = null;
-      readyWaiters = [];
-      await syncPromise;
-    },
+    latest = v;
+    deps.onChange(v);
+    notifyIfReady(v);
   };
-}
-```
 
----
-
-## 五、高频流式消息投影模型：`useStreamConversation`
-
-Runtime Kernel 推送两类消息帧：**全量帧 `snapshot`**（首帧、新结构块出现、周期性校准）与**增量帧 `delta`**（连续文本追加，携带 `cumulativeLength` 校验连续性）。渲染层按 `conversationKey + turnId` 过滤并原地追加，避免每帧深拷贝整条消息列表。
-
-### 终态与发送 RPC 返回解耦
-
-在网络与跨进程调度中，`complete` / `error` / `cancelled` 事件可能先于 `conversations.send` 的 RPC Promise 返回到达。输入框解锁与 `running` 状态复位**必须以终态事件为准**；发送 RPC 的返回仅用于捕获「请求未能被服务端受理」的失败（如 `RuntimeUnavailableError`），且需检查该 Turn 是否已有终态，防止重复报错。
-
-```ts
-// src/renderer/src/features/conversations/model/stream-conversation.ts
-import { reactive, ref } from 'vue';
-import { sendConversationMessage, onConversationFrame } from '../../../bridges/conversationBridge';
-
-export interface MessagePart {
-  id: string;
-  kind: 'text' | 'reasoning' | 'tool';
-  text: string;
-}
-
-export type ConversationFrame =
-  | { type: 'snapshot'; conversationKey: string; turnId: string; parts: MessagePart[] }
-  | {
-      type: 'delta';
-      conversationKey: string;
-      turnId: string;
-      partId: string;
-      kind: 'text' | 'reasoning';
-      text: string;
-      cumulativeLength: number;
-    }
-  | { type: 'complete' | 'error' | 'cancelled'; conversationKey: string; turnId: string; message?: string };
-
-export function createStreamConversation(conversationKey: string) {
-  const parts = reactive<MessagePart[]>([]);
-  const running = ref(false);
-  const terminalError = ref<string | null>(null);
-
-  let activeTurnId: string | null = null;
-  const partIndex = new Map<string, MessagePart>();
-  const textLengths = new Map<string, number>();
-  const finishedTurns = new Set<string>();
-  let needsResync = false;
-
-  function resetBuffer(): void {
-    parts.splice(0, parts.length);
-    partIndex.clear();
-    textLengths.clear();
-    needsResync = false;
+  async function syncSnapshot(): Promise<void> {
+    const tickAtRequest = eventTick;
+    const snap = await deps.fetchSnapshot();
+    if (disposed || eventTick !== tickAtRequest) return;
+    latest = snap;
+    deps.onChange(snap);
+    notifyIfReady(snap);
   }
-
-  function applyFrame(frame: ConversationFrame): void {
-    if (frame.conversationKey !== conversationKey) return;
-    if (frame.turnId !== activeTurnId || finishedTurns.has(frame.turnId)) return;
-
-    switch (frame.type) {
-      case 'snapshot': {
-        resetBuffer();
-        for (const part of frame.parts) {
-          const copy: MessagePart = { ...part };
-          parts.push(copy);
-          partIndex.set(part.id, copy);
-          textLengths.set(part.id, part.text.length);
-        }
-        break;
-      }
-      case 'delta': {
-        const target = partIndex.get(frame.partId);
-        const expected = textLengths.get(frame.partId);
-        if (!target || expected === undefined || frame.cumulativeLength !== expected + frame.text.length) {
-          // 漏帧或乱序：标记失同步，等待下一帧周期性 snapshot 校准，禁止盲目拼接
-          needsResync = true;
-          return;
-        }
-        if (needsResync) return;
-        // 原地修改 reactive 对象的字符串字段，仅触发该文本节点的局部更新
-        target.text += frame.text;
-        textLengths.set(frame.partId, frame.cumulativeLength);
-        break;
-      }
-      case 'complete': {
-        finishedTurns.add(frame.turnId);
-        running.value = false;
-        break;
-      }
-      case 'cancelled': {
-        finishedTurns.add(frame.turnId);
-        running.value = false;
-        break;
-      }
-      case 'error': {
-        finishedTurns.add(frame.turnId);
-        running.value = false;
-        terminalError.value = frame.message ?? 'Turn failed';
-        break;
-      }
-    }
-  }
-
-  const stop = onConversationFrame(applyFrame);
 
   return {
-    parts,
-    running,
-    terminalError,
-    async send(turnId: string, text: string): Promise<void> {
-      resetBuffer();
-      terminalError.value = null;
-      activeTurnId = turnId;
-      running.value = true;
-      try {
-        await sendConversationMessage({ conversationKey, turnId, text });
-      } catch (err) {
-        // 若终态事件已先行到达，忽略迟到的 RPC 结果
-        if (finishedTurns.has(turnId)) return;
-        finishedTurns.add(turnId);
-        running.value = false;
-        terminalError.value = err instanceof Error ? err.message : String(err);
-      }
+    start(): void {
+      stop = deps.subscribe(applyEvent); // 1. 先订阅
+      void this.whenReady().then(syncSnapshot).catch(() => undefined); // 2. 就绪后再拉快照
+    },
+    whenReady(): Promise<void> {
+      if (latest && deps.isReady(latest)) return Promise.resolve();
+      return new Promise((resolve) => waiters.push(resolve));
     },
     dispose(): void {
-      stop();
+      disposed = true;
+      stop?.();
+      waiters = [];
     },
   };
 }
@@ -477,126 +268,166 @@ export function createStreamConversation(conversationKey: string) {
 
 ---
 
-## 六、语义化设计 Token、无闪烁主题与双层惰性 i18n
+## 四、流式 UI：`snapshot` + `delta` 原地追加与终态解耦
 
-### 1. `@app/ui` 设计系统与 Tailwind v4 Token 纪律
+给 NoteDesk 加 AI 摘要时，每吐一个字就重拷贝整条消息列表会造成严重掉帧。协议拆成两类帧：**`snapshot`** 建立结构与周期校准，**`delta`** 携带 `cumulativeLength` 做原地追加。
 
-所有颜色、字号、圆角统一由设计系统 `@app/ui` 的 CSS 变量与 Tailwind v4 `@theme` 语义类驱动。业务侧禁止散落硬编码色值（如 `#ffffff`、`text-gray-700`），禁止通过 `<style scoped>` 覆盖 `@app/ui` 组件内部样式；规格差异应收敛到设计系统组件的 `variant` / `size` 属性中演进。
+![流式消息投影：Snapshot 锚定、Delta 原地追加、漏帧检测与终态解耦](/figures/electron/stream-snapshot-delta.svg)
+
+用一个 4 帧序列跑通投影逻辑，第 3 帧故意制造漏帧：
+
+```js
+let text = '';
+let needsResync = false;
+let running = true;
+
+function onFrame(f) {
+  if (!running) return;
+  if (f.type === 'snapshot') { text = f.text; needsResync = false; }
+  else if (f.type === 'delta') {
+    if (needsResync || f.cumulativeLength !== text.length + f.text.length) needsResync = true;
+    else text += f.text;
+  } else if (f.type === 'complete') { running = false; }
+  console.log(f.type, JSON.stringify({ text, needsResync, running }));
+}
+
+onFrame({ type: 'snapshot', text: '你' });
+onFrame({ type: 'delta', text: '好世界', cumulativeLength: 4 });
+onFrame({ type: 'delta', text: '!!', cumulativeLength: 9 }); // 本地 4 + 2 ≠ 9，判定漏帧
+onFrame({ type: 'snapshot', text: '你好世界!!' });           // 周期快照校准恢复
+onFrame({ type: 'complete' });
+```
+
+输出：
+
+```text
+snapshot {"text":"你","needsResync":false,"running":true}
+delta {"text":"你好世界","needsResync":false,"running":true}
+delta {"text":"你好世界","needsResync":true,"running":true}
+snapshot {"text":"你好世界!!","needsResync":false,"running":true}
+complete {"text":"你好世界!!","needsResync":false,"running":false}
+```
+
+**终态与发送 RPC 返回解耦**：`complete` 事件可能先于 `send` 的 RPC Promise 返回到达。解锁输入框要以终态事件为准，迟到的 RPC 异常不能重复报错：
+
+```ts
+// src/renderer/src/features/notes/model/stream-summary.ts
+import { reactive, ref } from 'vue';
+
+export interface SummaryFrame {
+  noteId: string;
+  turnId: string;
+  type: 'snapshot' | 'delta' | 'complete' | 'error' | 'cancelled';
+  text: string;
+  cumulativeLength?: number;
+}
+
+export function createStreamSummary(noteId: string, onFrame: (cb: (f: SummaryFrame) => void) => () => void) {
+  const part = reactive({ text: '' });
+  const running = ref(false);
+  const finished = new Set<string>();
+  let activeTurn: string | null = null;
+  let needsResync = false;
+
+  const stop = onFrame((f) => {
+    if (f.noteId !== noteId || f.turnId !== activeTurn || finished.has(f.turnId)) return;
+    if (f.type === 'snapshot') {
+      part.text = f.text;
+      needsResync = false;
+    } else if (f.type === 'delta') {
+      if (needsResync || f.cumulativeLength !== part.text.length + f.text.length) needsResync = true;
+      else part.text += f.text; // 原地追加，仅更新当前文本节点
+    } else {
+      finished.add(f.turnId);
+      running.value = false;
+    }
+  });
+
+  return {
+    part,
+    running,
+    async send(turnId: string, rpc: () => Promise<unknown>): Promise<void> {
+      part.text = ''; needsResync = false; activeTurn = turnId; running.value = true;
+      try {
+        await rpc();
+      } catch {
+        if (!finished.has(turnId)) { finished.add(turnId); running.value = false; }
+      }
+    },
+    dispose: stop,
+  };
+}
+```
+
+---
+
+## 五、语义化 Token、无闪烁主题与双层惰性 i18n
+
+### 1. Tailwind v4 语义 Token
+
+业务组件禁止散落 `#fff`、`text-gray-700` 等硬编码色值，统一使用 `@app/ui` 的语义变量：
 
 ```css
 /* src/renderer/src/styles/tokens.css */
 @import 'tailwindcss';
-
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --app-bg-primary: #ffffff;
-  --app-bg-surface: #f5f6f8;
-  --app-text-primary: #17191d;
-  --app-text-secondary: #5b6270;
-  --app-accent: #2563eb;
-  --app-on-accent: #ffffff;
-  --app-radius-md: 8px;
-  --app-space-sm: 8px;
+  --bg-surface: #f5f6f8; --text-primary: #17191d; --accent: #2563eb; --on-accent: #fff;
 }
-
 .dark {
-  --app-bg-primary: #0f1115;
-  --app-bg-surface: #181b22;
-  --app-text-primary: #f2f4f8;
-  --app-text-secondary: #9aa3b2;
-  --app-accent: #3b82f6;
-  --app-on-accent: #ffffff;
+  --bg-surface: #181b22; --text-primary: #f2f4f8; --accent: #3b82f6; --on-accent: #fff;
 }
 
 @theme inline {
-  --color-primary: var(--app-bg-primary);
-  --color-surface: var(--app-bg-surface);
-  --color-accent: var(--app-accent);
-  --color-on-accent: var(--app-on-accent);
-  --color-label-primary: var(--app-text-primary);
-  --color-label-secondary: var(--app-text-secondary);
-  --radius-md: var(--app-radius-md);
-  --spacing-sm: var(--app-space-sm);
+  --color-surface: var(--bg-surface);
+  --color-label-primary: var(--text-primary);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
 }
 ```
 
-业务组件统一使用 `bg-primary`、`bg-surface`、`text-label-primary`、`text-label-secondary`、`rounded-md` 等语义类。
+`<Teleport to="body">` 挂载的弹层脱离了组件 DOM 层级，吃不到 `<style scoped>`，其样式必须写在全局 CSS 中。
 
-### 2. URL `?theme=` 挂载前同步注入与 Teleport 浮层
+### 2. 挂载前注入主题 + 双层字典 i18n
 
-独立 Origin 的本地工作台无法读取远端网页 Cookie 中的主题设置，由主进程在加载 URL 上附加 `?theme=dark&locale=zh-CN`，入口脚本在 `createApp().mount()` 之前同步写入 `<html class="dark">`：
-
-```ts
-// src/renderer/src/main.ts
-import { createApp } from 'vue';
-import App from './App.vue';
-import './styles/tokens.css';
-import { createLazyI18n } from './i18n';
-
-const params = new URLSearchParams(window.location.search);
-const theme = params.get('theme') === 'dark' ? 'dark' : 'light';
-const locale = params.get('locale') === 'en-US' ? 'en-US' : 'zh-CN';
-document.documentElement.classList.toggle('dark', theme === 'dark');
-
-async function bootstrap(): Promise<void> {
-  const i18n = await createLazyI18n(locale);
-  createApp(App).use(i18n).mount('#app');
-}
-
-void bootstrap();
-```
-
-通过 `<Teleport to="body">` 挂载的菜单、浮卡与弹窗脱离了组件 DOM 层级，无法命中组件 `<style scoped>` 的 `data-v-*` 选择器，其共用外观样式必须定义在全局样式文件（如 `styles/overlays.css`）中。
-
-### 3. 基础字典 + 领域字典合并的 `createLazyI18n`
-
-采用双层惰性字典：先加载与宿主共享的基础字典 `baseMessages`，再按需动态导入当前语言的工作台领域字典并深合并（领域同名子键优先覆盖），避免首屏打包全部语种与全部领域词条。
+主进程在 URL 上带 `?theme=dark&locale=zh-CN`，入口在 `mount` 前同步设置 `.dark`，并按需合并基础字典与领域字典：
 
 ```ts
 // src/renderer/src/i18n/index.ts
 import { createI18n } from 'vue-i18n';
 
-export type AppLocale = 'zh-CN' | 'en-US';
-type MessageTree = { [key: string]: string | MessageTree };
+export type Locale = 'zh-CN' | 'en-US';
+type Dict = Record<string, string>;
 
-const baseMessages: Record<AppLocale, MessageTree> = {
-  'zh-CN': { common: { confirm: '确认', cancel: '取消', retry: '重试' } },
-  'en-US': { common: { confirm: 'Confirm', cancel: 'Cancel', retry: 'Retry' } },
+const base: Record<Locale, Dict> = {
+  'zh-CN': { 'common.save': '保存', 'common.cancel': '取消' },
+  'en-US': { 'common.save': 'Save', 'common.cancel': 'Cancel' },
+};
+const loaders: Record<Locale, () => Promise<{ default: Dict }>> = {
+  'zh-CN': () => import('./locales/zh-CN/notes'),
+  'en-US': () => import('./locales/en-US/notes'),
 };
 
-const domainLoaders: Record<AppLocale, () => Promise<{ default: MessageTree }>> = {
-  'zh-CN': () => import('./locales/zh-CN/workbench'),
-  'en-US': () => import('./locales/en-US/workbench'),
-};
-
-function mergeMessages(base: MessageTree, override: MessageTree): MessageTree {
-  const out: MessageTree = { ...base };
-  for (const [key, value] of Object.entries(override)) {
-    const prev = out[key];
-    if (typeof value === 'object' && typeof prev === 'object' && prev !== null) {
-      out[key] = mergeMessages(prev, value);
-    } else {
-      out[key] = value;
-    }
-  }
-  return out;
-}
-
-export async function createLazyI18n(locale: AppLocale) {
-  const domain = (await domainLoaders[locale]()).default;
-  const fallbackDomain = locale === 'zh-CN' ? domain : (await domainLoaders['zh-CN']()).default;
-
+export async function createLazyI18n(locale: Locale) {
+  const domain = (await loaders[locale]()).default;
+  const fallback = locale === 'zh-CN' ? domain : (await loaders['zh-CN']()).default;
   return createI18n({
     legacy: false,
     locale,
     fallbackLocale: 'zh-CN',
     messages: {
-      [locale]: mergeMessages(baseMessages[locale], domain),
-      'zh-CN': mergeMessages(baseMessages['zh-CN'], fallbackDomain),
+      [locale]: { ...base[locale], ...domain },       // 领域同名键优先覆盖
+      'zh-CN': { ...base['zh-CN'], ...fallback },
     },
   });
 }
 ```
 
-视图与组件中统一使用 `$t('namespace.key')` 渲染文案；E2E 断言锁定状态与语义角色，不绑定随语言切换变化的文本。
+```ts
+// src/renderer/src/main.ts
+const q = new URLSearchParams(location.search);
+document.documentElement.classList.toggle('dark', q.get('theme') === 'dark');
+const locale = q.get('locale') === 'en-US' ? 'en-US' : 'zh-CN';
+createApp(App).use(await createLazyI18n(locale)).mount('#app');
+```

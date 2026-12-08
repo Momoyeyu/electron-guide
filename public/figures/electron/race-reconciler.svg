@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520" role="img" aria-labelledby="title desc">
+<title id="title">「先订阅、再拉快照」的慢回包竞态与单调 eventTick 调和</title>
+<desc id="desc">上下对比同一时间线。上方无守卫时，初始快照请求比实时 ready 事件更晚返回，结果旧的 connecting 状态把新状态覆盖回倒退。下方引入单调递增的 eventTick：拉取期间实时事件推进了 tick，慢返回的旧快照因 tick 不匹配被安全丢弃。</desc>
+<style>
+:root{--paper:#fcfcfa;--panel:#f2f5f9;--soft:#edf1f6;--card:#ffffff;--ink:#23303e;--muted:#5c6c7d;--line:#68788a;--edge:#cfd9e3;--blue:#dceafa;--blue-ink:#245999;--purple:#e9e3f7;--purple-ink:#5f4696;--teal:#d7eee9;--teal-ink:#236c63;--green:#dff0e4;--green-ink:#2c6e49;--amber:#f7ebd6;--amber-ink:#8c5d1c;--rose:#f7dfe4;--rose-ink:#a33b49;--gray:#e9eef4}
+@media(prefers-color-scheme:dark){:root{--paper:#181d26;--panel:#202735;--soft:#252e3e;--card:#1c2330;--ink:#e6ecf4;--muted:#9fb0c3;--line:#8ea1b8;--edge:#374459;--blue:#1f3552;--blue-ink:#7cb6f7;--purple:#31294a;--purple-ink:#bda8f5;--teal:#1d3d3b;--teal-ink:#74d1c4;--green:#203c2f;--green-ink:#7fd4a4;--amber:#43341f;--amber-ink:#e6bc74;--rose:#45252e;--rose-ink:#f29aa6;--gray:#283140}}
+text{font-family:'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',Helvetica,Arial,sans-serif;fill:var(--ink);font-size:15px}
+.eyebrow{font-size:13px;font-weight:650;fill:var(--muted);letter-spacing:1.3px}
+.title{font-size:23px;font-weight:700;letter-spacing:.2px}
+.lead{font-size:14px;fill:var(--muted)}
+.panel-title{font-size:14px;font-weight:650;fill:var(--muted)}
+.tt{font-size:15.5px;font-weight:650}
+.ts{font-size:13px;fill:var(--muted)}
+.mono{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:13px}
+.mono-sm{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:12px;fill:var(--muted)}
+.badge{font-size:12px;font-weight:650}
+.foot{font-size:13.5px;fill:var(--muted)}
+.paper{fill:var(--paper)}
+.panel{fill:var(--panel);stroke:var(--edge);stroke-width:1.2}
+.zone{fill:none;stroke:var(--line);stroke-width:1.3;stroke-dasharray:6 5;opacity:.75}
+.bx{stroke:var(--line);stroke-width:1.35}
+.bx-strong{stroke-width:2}
+.f-card{fill:var(--card)}.f-soft{fill:var(--soft)}.f-gray{fill:var(--gray)}
+.f-blue{fill:var(--blue)}.f-purple{fill:var(--purple)}.f-teal{fill:var(--teal)}
+.f-green{fill:var(--green)}.f-amber{fill:var(--amber)}.f-rose{fill:var(--rose)}
+.s-blue{stroke:var(--blue-ink)}.s-green{stroke:var(--green-ink)}.s-purple{stroke:var(--purple-ink)}.s-amber{stroke:var(--amber-ink)}.s-rose{stroke:var(--rose-ink)}.s-teal{stroke:var(--teal-ink)}
+.t-blue{fill:var(--blue-ink)}.t-green{fill:var(--green-ink)}.t-purple{fill:var(--purple-ink)}.t-amber{fill:var(--amber-ink)}.t-rose{fill:var(--rose-ink)}.t-teal{fill:var(--teal-ink)}
+.wire{fill:none;stroke:var(--line);stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.ar{fill:none;stroke:var(--line);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah)}
+.ar-blue{fill:none;stroke:var(--blue-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-blue)}
+.ar-green{fill:none;stroke:var(--green-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-green)}
+.ar-purple{fill:none;stroke:var(--purple-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-purple)}
+.ar-amber{fill:none;stroke:var(--amber-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-amber)}
+.ar-rose{fill:none;stroke:var(--rose-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-rose)}
+.dash{stroke-dasharray:5 4}
+.halo{fill:none;stroke:var(--paper);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+.halo-panel{fill:none;stroke:var(--panel);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--line)"/></marker>
+<marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--blue-ink)"/></marker>
+<marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--green-ink)"/></marker>
+<marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--purple-ink)"/></marker>
+<marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--amber-ink)"/></marker>
+<marker id="ah-rose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--rose-ink)"/></marker>
+<pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--rose-ink)" stroke-opacity=".22" stroke-width="1.3"/></pattern>
+<pattern id="hatch-muted" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--line)" stroke-opacity=".2" stroke-width="1.2"/></pattern>
+</defs>
+<rect x="0.0" y="0.0" width="960.0" height="520.0" rx="14" class="paper"/>
+<text x="32.0" y="34.0" class="eyebrow" text-anchor="start">08 / RENDERER CONCURRENCY</text>
+<text x="32.0" y="65.0" class="title" text-anchor="start">「先订阅、再拉快照」的慢回包竞态与单调 eventTick 调和</text>
+<text x="32.0" y="89.0" class="lead" text-anchor="start">拉取状态快照在途期间若到达了更新的推送事件，必须丢弃过时快照，绝不让 UI 状态倒退</text>
+<rect x="32.0" y="114.0" width="896.0" height="168.0" rx="12" class="panel"/>
+<text x="50.0" y="140.0" class="panel-title" text-anchor="start">✗ 无守卫：慢快照覆盖新事件（UI 倒退为 connecting）</text>
+<path d="M56 202 H902" class="ar"/>
+<rect x="62.0" y="152.0" width="152.0" height="40.0" rx="9" class="bx f-blue s-blue"/>
+<text x="138.0" y="177.5" class="tt" text-anchor="middle">① 注册 onEvent</text>
+<rect x="242.0" y="152.0" width="174.0" height="40.0" rx="9" class="bx f-purple s-purple"/>
+<text x="329.0" y="177.5" class="tt" text-anchor="middle">② 发起 getStatus()</text>
+<rect x="446.0" y="152.0" width="190.0" height="40.0" rx="9" class="bx f-green s-green"/>
+<text x="541.0" y="177.5" class="tt" text-anchor="middle">③ 推送事件: ready</text>
+<rect x="666.0" y="152.0" width="232.0" height="40.0" rx="9" class="bx f-rose s-rose"/>
+<text x="782.0" y="177.5" class="tt" text-anchor="middle">④ 慢快照返回: connecting</text>
+<text x="541.0" y="224.0" class="badge t-green" text-anchor="middle">UI = ready ✓</text>
+<text x="782.0" y="224.0" class="badge t-rose" text-anchor="middle">UI 被覆写为 connecting ✗</text>
+<rect x="329.0" y="240.0" width="453.0" height="22.0" rx="5" class="bx f-rose"/>
+<rect x="329.0" y="240.0" width="453.0" height="22.0" rx="5" class="bx f-card" fill="url(#hatch)"/>
+<text x="555.0" y="255.0" class="mono-sm" text-anchor="middle">getStatus() IPC 往返耗时窗口</text>
+<rect x="32.0" y="304.0" width="896.0" height="168.0" rx="12" class="panel"/>
+<text x="50.0" y="330.0" class="panel-title" text-anchor="start">✓ 单调 eventTick 调和器：检测到 tick 已推进，直接丢弃过期快照</text>
+<path d="M56 392 H902" class="ar"/>
+<rect x="62.0" y="342.0" width="152.0" height="40.0" rx="9" class="bx f-blue s-blue"/>
+<text x="138.0" y="367.5" class="tt" text-anchor="middle">eventTick = 0</text>
+<rect x="242.0" y="342.0" width="174.0" height="40.0" rx="9" class="bx f-purple s-purple"/>
+<text x="329.0" y="367.5" class="tt" text-anchor="middle">记录 tickAtReq = 0</text>
+<rect x="446.0" y="342.0" width="190.0" height="40.0" rx="9" class="bx f-green s-green"/>
+<text x="541.0" y="367.5" class="tt" text-anchor="middle">收到 ready → tick = 1</text>
+<rect x="666.0" y="342.0" width="232.0" height="40.0" rx="9" class="bx f-teal s-teal"/>
+<text x="782.0" y="367.5" class="tt" text-anchor="middle">1 !== 0 → 丢弃旧快照</text>
+<text x="541.0" y="414.0" class="badge t-green" text-anchor="middle">UI = ready ✓</text>
+<text x="782.0" y="414.0" class="badge t-green" text-anchor="middle">保持 ready ✓（零倒退）</text>
+<text x="555.0" y="448.0" class="mono" text-anchor="middle">if (eventTick === tickAtRequest) status.value = snapshot</text>
+<text x="480.0" y="500.0" class="foot" text-anchor="middle">同一原理适用于搜索框防慢回包（useGuardedRequest）与会话切换流式事件过滤</text>
+</svg>

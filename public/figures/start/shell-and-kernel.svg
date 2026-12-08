@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="720" viewBox="0 0 960 720" role="img" aria-labelledby="title desc">
+<title id="title">桌面壳与本地运行时内核的解耦拓扑</title>
+<desc id="desc">上层 Electron 桌面壳按信任等级隔离本地工作台视图与远端网页视图，经统一 ControlPlane 与代际串行协调器，通过 fd-rpc 或回环 WebSocket 驱动下层独立的 Node.js Runtime Kernel 子进程。</desc>
+<style>
+:root{--paper:#fcfcfa;--panel:#f2f5f9;--soft:#edf1f6;--card:#ffffff;--ink:#23303e;--muted:#5c6c7d;--line:#68788a;--edge:#cfd9e3;--blue:#dceafa;--blue-ink:#245999;--purple:#e9e3f7;--purple-ink:#5f4696;--teal:#d7eee9;--teal-ink:#236c63;--green:#dff0e4;--green-ink:#2c6e49;--amber:#f7ebd6;--amber-ink:#8c5d1c;--rose:#f7dfe4;--rose-ink:#a33b49;--gray:#e9eef4}
+@media(prefers-color-scheme:dark){:root{--paper:#181d26;--panel:#202735;--soft:#252e3e;--card:#1c2330;--ink:#e6ecf4;--muted:#9fb0c3;--line:#8ea1b8;--edge:#374459;--blue:#1f3552;--blue-ink:#7cb6f7;--purple:#31294a;--purple-ink:#bda8f5;--teal:#1d3d3b;--teal-ink:#74d1c4;--green:#203c2f;--green-ink:#7fd4a4;--amber:#43341f;--amber-ink:#e6bc74;--rose:#45252e;--rose-ink:#f29aa6;--gray:#283140}}
+text{font-family:'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',Helvetica,Arial,sans-serif;fill:var(--ink);font-size:15px}
+.eyebrow{font-size:13px;font-weight:650;fill:var(--muted);letter-spacing:1.3px}
+.title{font-size:23px;font-weight:700;letter-spacing:.2px}
+.lead{font-size:14px;fill:var(--muted)}
+.panel-title{font-size:14px;font-weight:650;fill:var(--muted)}
+.tt{font-size:15.5px;font-weight:650}
+.ts{font-size:13px;fill:var(--muted)}
+.mono{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:13px}
+.mono-sm{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:12px;fill:var(--muted)}
+.badge{font-size:12px;font-weight:650}
+.foot{font-size:13.5px;fill:var(--muted)}
+.paper{fill:var(--paper)}
+.panel{fill:var(--panel);stroke:var(--edge);stroke-width:1.2}
+.zone{fill:none;stroke:var(--line);stroke-width:1.3;stroke-dasharray:6 5;opacity:.75}
+.bx{stroke:var(--line);stroke-width:1.35}
+.bx-strong{stroke-width:2}
+.f-card{fill:var(--card)}.f-soft{fill:var(--soft)}.f-gray{fill:var(--gray)}
+.f-blue{fill:var(--blue)}.f-purple{fill:var(--purple)}.f-teal{fill:var(--teal)}
+.f-green{fill:var(--green)}.f-amber{fill:var(--amber)}.f-rose{fill:var(--rose)}
+.s-blue{stroke:var(--blue-ink)}.s-green{stroke:var(--green-ink)}.s-purple{stroke:var(--purple-ink)}.s-amber{stroke:var(--amber-ink)}.s-rose{stroke:var(--rose-ink)}.s-teal{stroke:var(--teal-ink)}
+.t-blue{fill:var(--blue-ink)}.t-green{fill:var(--green-ink)}.t-purple{fill:var(--purple-ink)}.t-amber{fill:var(--amber-ink)}.t-rose{fill:var(--rose-ink)}.t-teal{fill:var(--teal-ink)}
+.wire{fill:none;stroke:var(--line);stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.ar{fill:none;stroke:var(--line);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah)}
+.ar-blue{fill:none;stroke:var(--blue-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-blue)}
+.ar-green{fill:none;stroke:var(--green-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-green)}
+.ar-purple{fill:none;stroke:var(--purple-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-purple)}
+.ar-amber{fill:none;stroke:var(--amber-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-amber)}
+.ar-rose{fill:none;stroke:var(--rose-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-rose)}
+.dash{stroke-dasharray:5 4}
+.halo{fill:none;stroke:var(--paper);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+.halo-panel{fill:none;stroke:var(--panel);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--line)"/></marker>
+<marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--blue-ink)"/></marker>
+<marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--green-ink)"/></marker>
+<marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--purple-ink)"/></marker>
+<marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--amber-ink)"/></marker>
+<marker id="ah-rose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--rose-ink)"/></marker>
+<pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--rose-ink)" stroke-opacity=".22" stroke-width="1.3"/></pattern>
+<pattern id="hatch-muted" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--line)" stroke-opacity=".2" stroke-width="1.2"/></pattern>
+</defs>
+<rect x="0.0" y="0.0" width="960.0" height="720.0" rx="14" class="paper"/>
+<text x="32.0" y="34.0" class="eyebrow" text-anchor="start">02 / ARCHITECTURE</text>
+<text x="32.0" y="65.0" class="title" text-anchor="start">桌面壳与本地运行时内核的解耦拓扑</text>
+<text x="32.0" y="89.0" class="lead" text-anchor="start">依赖方向严格单向向下：界面与窗口归桌面壳，重状态会话与工具循环归独立内核子进程</text>
+<rect x="32.0" y="112.0" width="896.0" height="392.0" rx="12" class="panel"/>
+<text x="50.0" y="138.0" class="panel-title" text-anchor="start">Electron 桌面壳 · Desktop Shell（窗口承载 · 系统能力 · 信任边界）</text>
+<rect x="54.0" y="150.0" width="260.0" height="62.0" rx="9" class="bx f-blue s-blue"/>
+<text x="184.0" y="177.0" class="tt" text-anchor="middle">本地工作台视图 · Vue 3</text>
+<text x="184.0" y="197.0" class="mono-sm" text-anchor="middle">app://bundle/index.html</text>
+<rect x="54.0" y="234.0" width="260.0" height="56.0" rx="9" class="bx f-purple s-purple"/>
+<text x="184.0" y="258.0" class="tt" text-anchor="middle">业务 Preload · window.desktopApi</text>
+<text x="184.0" y="278.0" class="ts" text-anchor="middle">完整白名单 + 订阅退订句柄</text>
+<path d="M184 212 V234" class="ar-blue"/>
+<rect x="348.0" y="150.0" width="248.0" height="62.0" rx="9" class="bx f-amber s-amber"/>
+<text x="472.0" y="177.0" class="tt" text-anchor="middle">受限远端网页 · WebView</text>
+<text x="472.0" y="197.0" class="mono-sm" text-anchor="middle">https://external.example</text>
+<rect x="348.0" y="234.0" width="248.0" height="56.0" rx="9" class="bx f-amber s-amber"/>
+<text x="472.0" y="258.0" class="tt" text-anchor="middle">极窄 Preload · hostBridge</text>
+<text x="472.0" y="278.0" class="ts" text-anchor="middle">仅开放版本查询与外链跳转</text>
+<path d="M472 212 V234" class="ar-amber"/>
+<rect x="636.0" y="150.0" width="270.0" height="62.0" rx="9" class="bx f-rose s-rose"/>
+<text x="771.0" y="177.0" class="tt" text-anchor="middle">外部第二客户端 · 移动端 / CLI</text>
+<text x="771.0" y="197.0" class="ts" text-anchor="middle">经加密中继连入 · origin: 'remote'</text>
+<rect x="636.0" y="234.0" width="270.0" height="56.0" rx="9" class="bx f-rose s-rose"/>
+<text x="771.0" y="258.0" class="tt" text-anchor="middle">REMOTE_METHOD_ALLOWLIST</text>
+<text x="771.0" y="278.0" class="mono-sm" text-anchor="middle">显式白名单策略拦截高权限调用</text>
+<path d="M771 212 V234" class="ar-rose dash"/>
+<path d="M184 290 V364" class="ar-purple"/>
+<path d="M472 290 V308 H216 V364" class="ar-amber"/>
+<path d="M771 290 V318 H248 V364" class="ar-rose dash"/>
+<rect x="54.0" y="336.0" width="852.0" height="152.0" rx="10" class="bx f-card"/>
+<text x="888.0" y="358.0" class="panel-title" text-anchor="end">Main 主进程（全局唯一 · Node.js）</text>
+<rect x="74.0" y="372.0" width="246.0" height="66.0" rx="9" class="bx f-teal s-teal"/>
+<text x="197.0" y="401.0" class="tt" text-anchor="middle">ControlPlane.dispatch</text>
+<text x="197.0" y="421.0" class="mono-sm" text-anchor="middle">统一路由 app.* 与 runtime.*</text>
+<rect x="366.0" y="372.0" width="212.0" height="66.0" rx="9" class="bx f-gray"/>
+<text x="472.0" y="401.0" class="tt" text-anchor="middle">桌面本地能力 · app.*</text>
+<text x="472.0" y="421.0" class="ts" text-anchor="middle">文件对话框 · 托盘 · 原生扩展</text>
+<rect x="620.0" y="372.0" width="266.0" height="66.0" rx="9" class="bx f-green s-green"/>
+<text x="753.0" y="401.0" class="tt" text-anchor="middle">RuntimeSessionCoordinator</text>
+<text x="753.0" y="421.0" class="mono-sm" text-anchor="middle">代际串行总闸 · 切号即 fail-closed</text>
+<path d="M184 336 V372" class="ar-purple"/>
+<path d="M216 336 V372" class="ar-amber"/>
+<path d="M248 336 V372" class="ar-rose dash"/>
+<path d="M320 405 H366" class="ar"/>
+<text x="343.0" y="397.0" class="mono-sm" text-anchor="middle">app.*</text>
+<path d="M197 438 V474 H753 V438" class="ar-green"/>
+<text x="475.0" y="466.0" class="mono-sm" text-anchor="middle">runtime.* → 申请当前代际 reader permit</text>
+<path d="M753 488 V546" class="ar-green"/>
+<rect x="460.0" y="512.0" width="278.0" height="26.0" rx="13.0" class="f-green"/>
+<text x="599.0" y="529.5" class="badge t-green" text-anchor="middle">JSON-RPC · fd-rpc / 127.0.0.1 WS</text>
+<rect x="32.0" y="546.0" width="896.0" height="132.0" rx="12" class="panel"/>
+<text x="50.0" y="572.0" class="panel-title" text-anchor="start">Runtime Kernel 子进程 · 独立 Node.js 运行时（崩溃不影响桌面窗口与登录态）</text>
+<rect x="54.0" y="588.0" width="190.0" height="68.0" rx="9" class="bx f-teal s-teal"/>
+<text x="149.0" y="618.0" class="tt" text-anchor="middle">Control Adapter</text>
+<text x="149.0" y="638.0" class="ts" text-anchor="middle">鉴权 · 路由 · capabilities</text>
+<rect x="274.0" y="588.0" width="190.0" height="68.0" rx="9" class="bx f-green s-green"/>
+<text x="369.0" y="618.0" class="tt" text-anchor="middle">Core Domain</text>
+<text x="369.0" y="638.0" class="ts" text-anchor="middle">会话 · Turn 调度 · SQLite</text>
+<rect x="494.0" y="588.0" width="190.0" height="68.0" rx="9" class="bx f-purple s-purple"/>
+<text x="589.0" y="618.0" class="tt" text-anchor="middle">Engine Adapter</text>
+<text x="589.0" y="638.0" class="ts" text-anchor="middle">防腐投影 · 屏蔽上游变更</text>
+<rect x="714.0" y="588.0" width="190.0" height="68.0" rx="9" class="bx f-blue s-blue"/>
+<text x="809.0" y="618.0" class="tt" text-anchor="middle">Execution Engine</text>
+<text x="809.0" y="638.0" class="ts" text-anchor="middle">模型推理 · 工具调用循环</text>
+<path d="M244 622 H274" class="ar"/>
+<path d="M464 622 H494" class="ar"/>
+<path d="M684 622 H714" class="ar"/>
+<text x="480.0" y="700.0" class="foot" text-anchor="middle">跨进程契约（Zod Schema、错误码、纯类型）独立沉淀在 shared/ 与 runtime-shared/，零运行时依赖</text>
+</svg>

@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="450" viewBox="0 0 960 450" role="img" aria-labelledby="title desc">
+<title id="title">流式消息投影：Snapshot 锚定、Delta 原地追加与终态解耦</title>
+<desc id="desc">首帧发送完整 snapshot 建立消息结构，后续纯追加文本走轻量 delta 帧并携带 cumulativeLength 校验连续性；若发现漏帧则请求完整 snapshot 校准；UI 解锁以终态事件 complete/error/cancelled 为准，独立于 send RPC 返回时机。</desc>
+<style>
+:root{--paper:#fcfcfa;--panel:#f2f5f9;--soft:#edf1f6;--card:#ffffff;--ink:#23303e;--muted:#5c6c7d;--line:#68788a;--edge:#cfd9e3;--blue:#dceafa;--blue-ink:#245999;--purple:#e9e3f7;--purple-ink:#5f4696;--teal:#d7eee9;--teal-ink:#236c63;--green:#dff0e4;--green-ink:#2c6e49;--amber:#f7ebd6;--amber-ink:#8c5d1c;--rose:#f7dfe4;--rose-ink:#a33b49;--gray:#e9eef4}
+@media(prefers-color-scheme:dark){:root{--paper:#181d26;--panel:#202735;--soft:#252e3e;--card:#1c2330;--ink:#e6ecf4;--muted:#9fb0c3;--line:#8ea1b8;--edge:#374459;--blue:#1f3552;--blue-ink:#7cb6f7;--purple:#31294a;--purple-ink:#bda8f5;--teal:#1d3d3b;--teal-ink:#74d1c4;--green:#203c2f;--green-ink:#7fd4a4;--amber:#43341f;--amber-ink:#e6bc74;--rose:#45252e;--rose-ink:#f29aa6;--gray:#283140}}
+text{font-family:'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',Helvetica,Arial,sans-serif;fill:var(--ink);font-size:15px}
+.eyebrow{font-size:13px;font-weight:650;fill:var(--muted);letter-spacing:1.3px}
+.title{font-size:23px;font-weight:700;letter-spacing:.2px}
+.lead{font-size:14px;fill:var(--muted)}
+.panel-title{font-size:14px;font-weight:650;fill:var(--muted)}
+.tt{font-size:15.5px;font-weight:650}
+.ts{font-size:13px;fill:var(--muted)}
+.mono{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:13px}
+.mono-sm{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:12px;fill:var(--muted)}
+.badge{font-size:12px;font-weight:650}
+.foot{font-size:13.5px;fill:var(--muted)}
+.paper{fill:var(--paper)}
+.panel{fill:var(--panel);stroke:var(--edge);stroke-width:1.2}
+.zone{fill:none;stroke:var(--line);stroke-width:1.3;stroke-dasharray:6 5;opacity:.75}
+.bx{stroke:var(--line);stroke-width:1.35}
+.bx-strong{stroke-width:2}
+.f-card{fill:var(--card)}.f-soft{fill:var(--soft)}.f-gray{fill:var(--gray)}
+.f-blue{fill:var(--blue)}.f-purple{fill:var(--purple)}.f-teal{fill:var(--teal)}
+.f-green{fill:var(--green)}.f-amber{fill:var(--amber)}.f-rose{fill:var(--rose)}
+.s-blue{stroke:var(--blue-ink)}.s-green{stroke:var(--green-ink)}.s-purple{stroke:var(--purple-ink)}.s-amber{stroke:var(--amber-ink)}.s-rose{stroke:var(--rose-ink)}.s-teal{stroke:var(--teal-ink)}
+.t-blue{fill:var(--blue-ink)}.t-green{fill:var(--green-ink)}.t-purple{fill:var(--purple-ink)}.t-amber{fill:var(--amber-ink)}.t-rose{fill:var(--rose-ink)}.t-teal{fill:var(--teal-ink)}
+.wire{fill:none;stroke:var(--line);stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.ar{fill:none;stroke:var(--line);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah)}
+.ar-blue{fill:none;stroke:var(--blue-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-blue)}
+.ar-green{fill:none;stroke:var(--green-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-green)}
+.ar-purple{fill:none;stroke:var(--purple-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-purple)}
+.ar-amber{fill:none;stroke:var(--amber-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-amber)}
+.ar-rose{fill:none;stroke:var(--rose-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-rose)}
+.dash{stroke-dasharray:5 4}
+.halo{fill:none;stroke:var(--paper);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+.halo-panel{fill:none;stroke:var(--panel);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--line)"/></marker>
+<marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--blue-ink)"/></marker>
+<marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--green-ink)"/></marker>
+<marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--purple-ink)"/></marker>
+<marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--amber-ink)"/></marker>
+<marker id="ah-rose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--rose-ink)"/></marker>
+<pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--rose-ink)" stroke-opacity=".22" stroke-width="1.3"/></pattern>
+<pattern id="hatch-muted" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--line)" stroke-opacity=".2" stroke-width="1.2"/></pattern>
+</defs>
+<rect x="0.0" y="0.0" width="960.0" height="450.0" rx="14" class="paper"/>
+<text x="32.0" y="34.0" class="eyebrow" text-anchor="start">09 / STREAMING UI</text>
+<text x="32.0" y="65.0" class="title" text-anchor="start">流式消息投影：Snapshot 锚定、Delta 原地追加与终态解耦</text>
+<text x="32.0" y="89.0" class="lead" text-anchor="start">高频吐字不重拷贝整条消息列表：增量帧校验累计长度后原地追加，漏帧自动回退快照校准</text>
+<rect x="32.0" y="114.0" width="896.0" height="174.0" rx="12" class="panel"/>
+<text x="50.0" y="140.0" class="panel-title" text-anchor="start">流式帧到达序列（按 conversationKey + turnId 过滤）</text>
+<rect x="52.0" y="154.0" width="170.0" height="86.0" rx="9" class="bx f-blue s-blue"/>
+<text x="137.0" y="183.0" class="tt" text-anchor="middle">Frame 1 · snapshot</text>
+<text x="137.0" y="203.0" class="mono-sm" text-anchor="middle">parts: [{ text: '你' }]</text>
+<text x="137.0" y="221.0" class="ts" text-anchor="middle">建立消息基准结构</text>
+<rect x="258.0" y="154.0" width="178.0" height="86.0" rx="9" class="bx f-green s-green"/>
+<text x="347.0" y="183.0" class="tt" text-anchor="middle">Frame 2 · delta</text>
+<text x="347.0" y="203.0" class="mono-sm" text-anchor="middle">append: '好世界'</text>
+<text x="347.0" y="221.0" class="ts" text-anchor="middle">cumulativeLength: 4 ✓</text>
+<rect x="472.0" y="154.0" width="198.0" height="86.0" rx="9" class="bx f-amber s-amber"/>
+<text x="571.0" y="183.0" class="tt" text-anchor="middle">Frame 3 · delta 漏帧?</text>
+<text x="571.0" y="203.0" class="mono-sm" text-anchor="middle">本地 4 + 2 ≠ 9</text>
+<text x="571.0" y="221.0" class="ts" text-anchor="middle">标记失步 → 触发重同步</text>
+<rect x="706.0" y="154.0" width="202.0" height="86.0" rx="9" class="bx f-purple s-purple"/>
+<text x="807.0" y="183.0" class="tt" text-anchor="middle">Frame 4 · complete</text>
+<text x="807.0" y="203.0" class="mono-sm" text-anchor="middle">终态事件到达</text>
+<text x="807.0" y="221.0" class="ts" text-anchor="middle">解锁输入框 · 停止 loading</text>
+<path d="M222 197 H258" class="ar"/>
+<path d="M436 197 H472" class="ar"/>
+<path d="M670 197 H706" class="ar"/>
+<text x="347.0" y="266.0" class="mono-sm" text-anchor="middle">原地 part.text += delta（O(1) 更新，避免全列表深拷贝）</text>
+<rect x="32.0" y="308.0" width="896.0" height="102.0" rx="12" class="panel"/>
+<text x="50.0" y="334.0" class="panel-title" text-anchor="start">关键边界：send() RPC 返回 与 complete 终态事件是两条独立通道</text>
+<rect x="56.0" y="344.0" width="370.0" height="48.0" rx="9" class="bx f-gray"/>
+<text x="241.0" y="373.5" class="tt" text-anchor="middle">send() RPC Promise 返回：仅代表请求已被接收</text>
+<rect x="468.0" y="344.0" width="436.0" height="48.0" rx="9" class="bx f-teal s-teal"/>
+<text x="686.0" y="373.5" class="tt" text-anchor="middle">complete / error / cancelled 终态事件：唯一 UI 解锁信号</text>
+<path d="M426 368 H468" class="ar-teal dash"/>
+<text x="480.0" y="430.0" class="foot" text-anchor="middle">在握手阶段经 capabilities.get 确认服务端支持 stream.delta 后，客户端再声明 opt-in</text>
+</svg>

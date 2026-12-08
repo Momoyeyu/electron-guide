@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="484" viewBox="0 0 960 484" role="img" aria-labelledby="title desc">
+<title id="title">跨平台零孤儿进程树回收：POSIX 进程组 vs Windows Job Object</title>
+<desc id="desc">主进程拉起运行时子进程，子进程又会派生工具或 Python 孙进程。POSIX 平台通过 detached:true 创建独立进程组，退出时向负 PID 整组发送 SIGTERM/SIGKILL；Windows 平台把子进程绑定到开启 KILL_ON_JOB_CLOSE 的内核 Job Object，即使主进程异常崩溃也能由内核原子级联回收整棵进程树。</desc>
+<style>
+:root{--paper:#fcfcfa;--panel:#f2f5f9;--soft:#edf1f6;--card:#ffffff;--ink:#23303e;--muted:#5c6c7d;--line:#68788a;--edge:#cfd9e3;--blue:#dceafa;--blue-ink:#245999;--purple:#e9e3f7;--purple-ink:#5f4696;--teal:#d7eee9;--teal-ink:#236c63;--green:#dff0e4;--green-ink:#2c6e49;--amber:#f7ebd6;--amber-ink:#8c5d1c;--rose:#f7dfe4;--rose-ink:#a33b49;--gray:#e9eef4}
+@media(prefers-color-scheme:dark){:root{--paper:#181d26;--panel:#202735;--soft:#252e3e;--card:#1c2330;--ink:#e6ecf4;--muted:#9fb0c3;--line:#8ea1b8;--edge:#374459;--blue:#1f3552;--blue-ink:#7cb6f7;--purple:#31294a;--purple-ink:#bda8f5;--teal:#1d3d3b;--teal-ink:#74d1c4;--green:#203c2f;--green-ink:#7fd4a4;--amber:#43341f;--amber-ink:#e6bc74;--rose:#45252e;--rose-ink:#f29aa6;--gray:#283140}}
+text{font-family:'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',Helvetica,Arial,sans-serif;fill:var(--ink);font-size:15px}
+.eyebrow{font-size:13px;font-weight:650;fill:var(--muted);letter-spacing:1.3px}
+.title{font-size:23px;font-weight:700;letter-spacing:.2px}
+.lead{font-size:14px;fill:var(--muted)}
+.panel-title{font-size:14px;font-weight:650;fill:var(--muted)}
+.tt{font-size:15.5px;font-weight:650}
+.ts{font-size:13px;fill:var(--muted)}
+.mono{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:13px}
+.mono-sm{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:12px;fill:var(--muted)}
+.badge{font-size:12px;font-weight:650}
+.foot{font-size:13.5px;fill:var(--muted)}
+.paper{fill:var(--paper)}
+.panel{fill:var(--panel);stroke:var(--edge);stroke-width:1.2}
+.zone{fill:none;stroke:var(--line);stroke-width:1.3;stroke-dasharray:6 5;opacity:.75}
+.bx{stroke:var(--line);stroke-width:1.35}
+.bx-strong{stroke-width:2}
+.f-card{fill:var(--card)}.f-soft{fill:var(--soft)}.f-gray{fill:var(--gray)}
+.f-blue{fill:var(--blue)}.f-purple{fill:var(--purple)}.f-teal{fill:var(--teal)}
+.f-green{fill:var(--green)}.f-amber{fill:var(--amber)}.f-rose{fill:var(--rose)}
+.s-blue{stroke:var(--blue-ink)}.s-green{stroke:var(--green-ink)}.s-purple{stroke:var(--purple-ink)}.s-amber{stroke:var(--amber-ink)}.s-rose{stroke:var(--rose-ink)}.s-teal{stroke:var(--teal-ink)}
+.t-blue{fill:var(--blue-ink)}.t-green{fill:var(--green-ink)}.t-purple{fill:var(--purple-ink)}.t-amber{fill:var(--amber-ink)}.t-rose{fill:var(--rose-ink)}.t-teal{fill:var(--teal-ink)}
+.wire{fill:none;stroke:var(--line);stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.ar{fill:none;stroke:var(--line);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah)}
+.ar-blue{fill:none;stroke:var(--blue-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-blue)}
+.ar-green{fill:none;stroke:var(--green-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-green)}
+.ar-purple{fill:none;stroke:var(--purple-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-purple)}
+.ar-amber{fill:none;stroke:var(--amber-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-amber)}
+.ar-rose{fill:none;stroke:var(--rose-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-rose)}
+.dash{stroke-dasharray:5 4}
+.halo{fill:none;stroke:var(--paper);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+.halo-panel{fill:none;stroke:var(--panel);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--line)"/></marker>
+<marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--blue-ink)"/></marker>
+<marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--green-ink)"/></marker>
+<marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--purple-ink)"/></marker>
+<marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--amber-ink)"/></marker>
+<marker id="ah-rose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--rose-ink)"/></marker>
+<pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--rose-ink)" stroke-opacity=".22" stroke-width="1.3"/></pattern>
+<pattern id="hatch-muted" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--line)" stroke-opacity=".2" stroke-width="1.2"/></pattern>
+</defs>
+<rect x="0.0" y="0.0" width="960.0" height="484.0" rx="14" class="paper"/>
+<text x="32.0" y="34.0" class="eyebrow" text-anchor="start">18 / CROSS-PLATFORM PROCESS TREE</text>
+<text x="32.0" y="65.0" class="title" text-anchor="start">跨平台零孤儿进程树回收：POSIX 进程组 vs Windows Job Object</text>
+<text x="32.0" y="89.0" class="lead" text-anchor="start">只杀直接子进程会让孙进程变成孤儿常驻后台；按操作系统机制回收整棵进程树才能彻底清零</text>
+<rect x="32.0" y="118.0" width="432.0" height="304.0" rx="12" class="panel"/>
+<text x="50.0" y="144.0" class="panel-title" text-anchor="start">macOS / Linux · POSIX 独立进程组（PGID）</text>
+<rect x="144.0" y="156.0" width="208.0" height="44.0" rx="9" class="bx f-blue s-blue"/>
+<text x="248.0" y="183.5" class="tt" text-anchor="middle">Electron 主进程</text>
+<rect x="54.0" y="240.0" width="388.0" height="166.0" rx="10" class="zone"/>
+<text x="70.0" y="262.0" class="mono-sm" text-anchor="start">独立进程组 PGID = child.pid (detached: true)</text>
+<rect x="144.0" y="282.0" width="208.0" height="42.0" rx="9" class="bx f-green s-green"/>
+<text x="248.0" y="308.5" class="tt" text-anchor="middle">Runtime 子进程（组长）</text>
+<rect x="74.0" y="348.0" width="152.0" height="40.0" rx="9" class="bx f-teal s-teal"/>
+<text x="150.0" y="373.5" class="tt" text-anchor="middle">工具孙进程 A</text>
+<rect x="270.0" y="348.0" width="152.0" height="40.0" rx="9" class="bx f-teal s-teal"/>
+<text x="346.0" y="373.5" class="tt" text-anchor="middle">Python 孙进程 B</text>
+<path d="M248 200 V240" class="ar"/>
+<text x="260.0" y="224.0" class="mono-sm" text-anchor="start">kill(-pid, 'SIGTERM')</text>
+<path d="M212 324 V348" class="ar"/>
+<path d="M284 324 V348" class="ar"/>
+<rect x="496.0" y="118.0" width="432.0" height="304.0" rx="12" class="panel"/>
+<text x="514.0" y="144.0" class="panel-title" text-anchor="start">Windows · 内核 Job Object（KILL_ON_JOB_CLOSE）</text>
+<rect x="608.0" y="156.0" width="208.0" height="44.0" rx="9" class="bx f-blue s-blue"/>
+<text x="712.0" y="183.5" class="tt" text-anchor="middle">Electron 主进程（持句柄）</text>
+<rect x="518.0" y="240.0" width="388.0" height="166.0" rx="10" class="bx f-amber s-amber"/>
+<text x="534.0" y="262.0" class="badge t-amber" text-anchor="start">OS Job Object · 主进程崩溃句柄自动关闭</text>
+<rect x="608.0" y="282.0" width="208.0" height="42.0" rx="9" class="bx f-card s-amber"/>
+<text x="712.0" y="308.5" class="tt" text-anchor="middle">Runtime 子进程（已入组）</text>
+<rect x="538.0" y="348.0" width="152.0" height="40.0" rx="9" class="bx f-card s-amber"/>
+<text x="614.0" y="373.5" class="tt" text-anchor="middle">自动继承的孙进程 A</text>
+<rect x="734.0" y="348.0" width="152.0" height="40.0" rx="9" class="bx f-card s-amber"/>
+<text x="810.0" y="373.5" class="tt" text-anchor="middle">自动继承的孙进程 B</text>
+<path d="M712 200 V240" class="ar-amber"/>
+<text x="724.0" y="224.0" class="ts" text-anchor="start">内核原子级联终止全树</text>
+<path d="M676 324 V348" class="ar-amber"/>
+<path d="M748 324 V348" class="ar-amber"/>
+<text x="480.0" y="464.0" class="foot" text-anchor="middle">拉起子进程时保留真实 HOME / USERPROFILE 让工具正确展开 ~，通过私有环境变量隔离应用数据</text>
+</svg>

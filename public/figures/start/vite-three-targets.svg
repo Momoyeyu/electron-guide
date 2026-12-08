@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="480" viewBox="0 0 960 480" role="img" aria-labelledby="title desc">
+<title id="title">electron-vite 三端独立编译与热更新粒度</title>
+<desc id="desc">shared 作为无宿主依赖的公共契约层被 main、preload、renderer 单向引用。开发态改 renderer 触发 HMR 保留状态，改 preload 触发页面重载，改 main 触发整个 Electron 重启。</desc>
+<style>
+:root{--paper:#fcfcfa;--panel:#f2f5f9;--soft:#edf1f6;--card:#ffffff;--ink:#23303e;--muted:#5c6c7d;--line:#68788a;--edge:#cfd9e3;--blue:#dceafa;--blue-ink:#245999;--purple:#e9e3f7;--purple-ink:#5f4696;--teal:#d7eee9;--teal-ink:#236c63;--green:#dff0e4;--green-ink:#2c6e49;--amber:#f7ebd6;--amber-ink:#8c5d1c;--rose:#f7dfe4;--rose-ink:#a33b49;--gray:#e9eef4}
+@media(prefers-color-scheme:dark){:root{--paper:#181d26;--panel:#202735;--soft:#252e3e;--card:#1c2330;--ink:#e6ecf4;--muted:#9fb0c3;--line:#8ea1b8;--edge:#374459;--blue:#1f3552;--blue-ink:#7cb6f7;--purple:#31294a;--purple-ink:#bda8f5;--teal:#1d3d3b;--teal-ink:#74d1c4;--green:#203c2f;--green-ink:#7fd4a4;--amber:#43341f;--amber-ink:#e6bc74;--rose:#45252e;--rose-ink:#f29aa6;--gray:#283140}}
+text{font-family:'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',Helvetica,Arial,sans-serif;fill:var(--ink);font-size:15px}
+.eyebrow{font-size:13px;font-weight:650;fill:var(--muted);letter-spacing:1.3px}
+.title{font-size:23px;font-weight:700;letter-spacing:.2px}
+.lead{font-size:14px;fill:var(--muted)}
+.panel-title{font-size:14px;font-weight:650;fill:var(--muted)}
+.tt{font-size:15.5px;font-weight:650}
+.ts{font-size:13px;fill:var(--muted)}
+.mono{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:13px}
+.mono-sm{font-family:'SFMono-Regular',ui-monospace,Consolas,Menlo,monospace;font-size:12px;fill:var(--muted)}
+.badge{font-size:12px;font-weight:650}
+.foot{font-size:13.5px;fill:var(--muted)}
+.paper{fill:var(--paper)}
+.panel{fill:var(--panel);stroke:var(--edge);stroke-width:1.2}
+.zone{fill:none;stroke:var(--line);stroke-width:1.3;stroke-dasharray:6 5;opacity:.75}
+.bx{stroke:var(--line);stroke-width:1.35}
+.bx-strong{stroke-width:2}
+.f-card{fill:var(--card)}.f-soft{fill:var(--soft)}.f-gray{fill:var(--gray)}
+.f-blue{fill:var(--blue)}.f-purple{fill:var(--purple)}.f-teal{fill:var(--teal)}
+.f-green{fill:var(--green)}.f-amber{fill:var(--amber)}.f-rose{fill:var(--rose)}
+.s-blue{stroke:var(--blue-ink)}.s-green{stroke:var(--green-ink)}.s-purple{stroke:var(--purple-ink)}.s-amber{stroke:var(--amber-ink)}.s-rose{stroke:var(--rose-ink)}.s-teal{stroke:var(--teal-ink)}
+.t-blue{fill:var(--blue-ink)}.t-green{fill:var(--green-ink)}.t-purple{fill:var(--purple-ink)}.t-amber{fill:var(--amber-ink)}.t-rose{fill:var(--rose-ink)}.t-teal{fill:var(--teal-ink)}
+.wire{fill:none;stroke:var(--line);stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.ar{fill:none;stroke:var(--line);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah)}
+.ar-blue{fill:none;stroke:var(--blue-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-blue)}
+.ar-green{fill:none;stroke:var(--green-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-green)}
+.ar-purple{fill:none;stroke:var(--purple-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-purple)}
+.ar-amber{fill:none;stroke:var(--amber-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-amber)}
+.ar-rose{fill:none;stroke:var(--rose-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#ah-rose)}
+.dash{stroke-dasharray:5 4}
+.halo{fill:none;stroke:var(--paper);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+.halo-panel{fill:none;stroke:var(--panel);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--line)"/></marker>
+<marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--blue-ink)"/></marker>
+<marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--green-ink)"/></marker>
+<marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--purple-ink)"/></marker>
+<marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--amber-ink)"/></marker>
+<marker id="ah-rose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9Z" fill="var(--rose-ink)"/></marker>
+<pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--rose-ink)" stroke-opacity=".22" stroke-width="1.3"/></pattern>
+<pattern id="hatch-muted" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9 L9 0" stroke="var(--line)" stroke-opacity=".2" stroke-width="1.2"/></pattern>
+</defs>
+<rect x="0.0" y="0.0" width="960.0" height="480.0" rx="14" class="paper"/>
+<text x="32.0" y="34.0" class="eyebrow" text-anchor="start">03 / BUILD &amp; DEV WORKFLOW</text>
+<text x="32.0" y="65.0" class="title" text-anchor="start">electron-vite 三端独立编译与热更新粒度</text>
+<text x="32.0" y="89.0" class="lead" text-anchor="start">三套目标环境互不混编；编译期固化 process.env.NODE_ENV 防止正式包被环境变量劫持</text>
+<rect x="220.0" y="114.0" width="520.0" height="60.0" rx="9" class="bx f-teal s-teal"/>
+<text x="480.0" y="140.0" class="tt" text-anchor="middle">src/shared/（纯 TypeScript 类型 · Zod Schema · 通道常量）</text>
+<text x="480.0" y="160.0" class="ts" text-anchor="middle">严禁 import 'electron'、'node:*' 或 DOM API</text>
+<rect x="32.0" y="224.0" width="280.0" height="194.0" rx="12" class="panel"/>
+<text x="50.0" y="250.0" class="panel-title" text-anchor="start">Main 编译目标</text>
+<rect x="48.0" y="264.0" width="248.0" height="62.0" rx="9" class="bx f-green s-green"/>
+<text x="172.0" y="291.0" class="tt" text-anchor="middle">main/ → out/main/index.js</text>
+<text x="172.0" y="311.0" class="ts" text-anchor="middle">Node CJS · 打包业务依赖</text>
+<rect x="60.0" y="342.0" width="224.0" height="28.0" rx="14.0" class="f-rose"/>
+<text x="172.0" y="360.5" class="badge t-rose" text-anchor="middle">改动反馈：重启主进程</text>
+<text x="172.0" y="394.0" class="ts" text-anchor="middle">窗口重建 · 内存态清空</text>
+<rect x="340.0" y="224.0" width="280.0" height="194.0" rx="12" class="panel"/>
+<text x="358.0" y="250.0" class="panel-title" text-anchor="start">Preload 编译目标</text>
+<rect x="356.0" y="264.0" width="248.0" height="62.0" rx="9" class="bx f-purple s-purple"/>
+<text x="480.0" y="291.0" class="tt" text-anchor="middle">preload/ → out/preload/*.js</text>
+<text x="480.0" y="311.0" class="ts" text-anchor="middle">隔离桥接 · 多视图独立入口</text>
+<rect x="368.0" y="342.0" width="224.0" height="28.0" rx="14.0" class="f-amber"/>
+<text x="480.0" y="360.5" class="badge t-amber" text-anchor="middle">改动反馈：重载页面 Reload</text>
+<text x="480.0" y="394.0" class="ts" text-anchor="middle">组件状态重置 · 主进程保持</text>
+<rect x="648.0" y="224.0" width="280.0" height="194.0" rx="12" class="panel"/>
+<text x="666.0" y="250.0" class="panel-title" text-anchor="start">Renderer 编译目标</text>
+<rect x="664.0" y="264.0" width="248.0" height="62.0" rx="9" class="bx f-blue s-blue"/>
+<text x="788.0" y="291.0" class="tt" text-anchor="middle">renderer/ → out/renderer/</text>
+<text x="788.0" y="311.0" class="ts" text-anchor="middle">Vite Web ESM · Vue + CSS</text>
+<rect x="676.0" y="342.0" width="224.0" height="28.0" rx="14.0" class="f-green"/>
+<text x="788.0" y="360.5" class="badge t-green" text-anchor="middle">改动反馈：Vite HMR 热替换</text>
+<text x="788.0" y="394.0" class="ts" text-anchor="middle">毫秒级刷新 · 保留表单与状态</text>
+<path d="M360 174 V198 H172 V224" class="ar"/>
+<path d="M480 174 V224" class="ar"/>
+<path d="M600 174 V198 H788 V224" class="ar"/>
+<text x="266.0" y="192.0" class="ts" text-anchor="middle">单向依赖：仅指向 shared/</text>
+<text x="480.0" y="460.0" class="foot" text-anchor="middle">生产模式使用 pnpm start 预览 out/，提前验证 app.isPackaged 与路径解析行为</text>
+</svg>
