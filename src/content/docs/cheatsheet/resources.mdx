@@ -1,84 +1,90 @@
 ---
-title: 核心术语表、模板索引与官方文档导航
-description: 汇总桌面系统工程核心术语、本站全部可直接复制运行的代码模板索引，以及权威官方文档导航。
+title: 术语与模板索引
+description: 桌面工程核心术语、全站 30 篇代码模板直达索引与官方文档导航。
 module: cheatsheet
 order: 2
 tags: [术语表, 模板索引, 官方文档]
 ---
 import { withBase } from '../../../utils/url';
 
-## 一、核心术语表
+## 核心术语表
 
-| 术语 | 一句话定义 |
+| 术语 | 定义 |
 |---|---|
-| **Main / Renderer / Preload** | 持有系统权限的唯一主进程、沙箱化的独立网页渲染进程，以及在隔离上下文暴露白名单接口的预加载脚本 |
+| **Main / Renderer / Preload** | 持有系统权限的唯一主进程、沙箱化渲染进程，以及在隔离上下文暴露白名单的预加载脚本 |
 | **Context Isolation** | 上下文隔离，让 Preload 与网页拥有独立 JS 全局对象与原型链 |
-| **BaseWindow + WebContentsView** | 原生窗口容器与可组合网页视图，在同一窗口内承载不同信任级别的多进程视图 |
-| **Structured Clone** | IPC 序列化算法，深拷贝纯数据、Map/Set/ArrayBuffer，排除函数与类原型 |
-| **Desktop Shell / Runtime Kernel** | 负责窗口与系统集成的 Electron 桌面壳，以及负责会话调度、工具循环与 SQLite 的独立 Node 内核子进程 |
-| **Control Plane** | 统一控制面路由，分流 `app.*` 本地方法与 `runtime.*` 内核转发，并执行远端白名单策略 |
-| **fd-rpc** | 经父子进程继承文件描述符（fd 3/4）传输的 `Content-Length` 分帧 JSON-RPC，零 TCP 端口暴露 |
-| **Generation Gate** | 代际串行总闸，切号/登出入队即刻递增代际，使旧代际请求 fail-closed |
-| **Anti-Corruption Layer** | 防腐层（Engine Adapter），隔离上游引擎变动，对上提供稳定协议投影 |
-| **Snapshot / Delta** | 流式全量快照帧与携带 `cumulativeLength` 的增量追加帧，兼顾带宽与漏帧检测 |
-| **Keyset Pagination** | 基于 `(updated_at, id)` 复合索引取 `limit + 1` 条的游标分页，避免深 OFFSET 扫描 |
-| **Feature Folding** | 构建期将 `__FEATURES__.<name>` 折叠为字面量并物理剔除未启用分支 |
-| **Fuses** | Electron 二进制熔断开关，打包期永久关闭 `RunAsNode`、`NODE_OPTIONS` 注入等能力 |
-| **ASAR / asarUnpack** | Electron 只读归档与解包目录，`.node` 动态库与文件型 Worker 脚本必须解包 |
-| **Job Object** | Windows 内核对象，配置 `KILL_ON_JOB_CLOSE` 后在主进程退出时级联回收整棵子进程树 |
-| **N-API** | Node.js 稳定原生扩展 ABI，使 `.node` 跨 Node/Electron 版本兼容 |
-| **Discriminated Union** | 可辨识联合，用公共字面量字段区分分支，配合 `assertNever` 做编译期穷尽检查 |
+| **BaseWindow + WebContentsView** | 原生窗口容器与可组合网页视图，在同一窗口承载不同信任级别的多进程视图 |
+| **Structured Clone** | IPC 序列化算法，深拷贝纯数据与 ArrayBuffer，排除函数与类原型 |
+| **Desktop Shell / Runtime Kernel** | 负责窗口与系统集成的桌面壳，以及负责会话调度、工具循环与 SQLite 的独立内核子进程 |
+| **Control Plane** | 统一控制面路由，分流 `app.*` 本地方法与 `runtime.*` 内核转发，并执行远端白名单 |
+| **fd-rpc** | 经父子进程继承文件描述符传输的 `Content-Length` 分帧 JSON-RPC，零 TCP 端口暴露 |
+| **Generation Gate** | 代际串行总闸，切号入队即刻递增代际，使旧代际请求 fail-closed |
+| **Anti-Corruption Layer** | 防腐层，隔离上游引擎变动，对上提供稳定协议投影 |
+| **Snapshot / Delta** | 流式全量快照帧与携带 `cumulativeLength` 的增量追加帧 |
+| **Keyset Pagination** | 基于复合索引取 `limit + 1` 条的游标分页，避免深 OFFSET 扫描 |
+| **Feature Folding** | 构建期将特性开关折叠为字面量并物理剔除未启用分支 |
+| **Fuses** | Electron 二进制熔断开关，打包期永久关闭 `RunAsNode` 等高风险能力 |
+| **ASAR / asarUnpack** | Electron 只读归档与解包目录，原生动态库与文件型 Worker 脚本必须解包 |
+| **Job Object** | Windows 内核对象，配置 `KILL_ON_JOB_CLOSE` 后随主进程退出级联回收子进程树 |
+| **N-API** | Node.js 稳定原生扩展 ABI，使 `.node` 跨版本兼容 |
+| **Discriminated Union** | 可辨识联合，配合 `assertNever` 做编译期穷尽检查 |
 
----
+## 全站模板索引
 
-## 二、本站拿来即用核心模板索引
-
-所有模板都在对应章节内给出完整源码与运行输出，路径统一对齐 <a href={withBase('/docs/start/repo-tour/')}>标准工程目录拓扑</a>：
+所有模板均自包含给出完整源码与运行输出，目录统一对齐 <a href={withBase('/docs/start/repo-tour/')}>目录与构建</a>：
 
 | 模板 / 能力 | 文件路径 | 直达章节 |
 |---|---|---|
-| **快速开始：NoteDesk 最小可运行工程** | `src/main/index.ts` · `src/preload/index.ts` · `src/renderer/` | <a href={withBase('/docs/start/quick-start/')}>快速开始：5 步跑起 NoteDesk</a> |
-| 迷你 `ControlPlane` 白名单演示 | `control-demo.mjs` | <a href={withBase('/docs/start/big-picture/')}>桌面全景架构</a> |
-| 多入口构建与 `NODE_ENV` 固化 | `electron.vite.config.ts` | <a href={withBase('/docs/start/repo-tour/')}>目录拓扑与工作流</a> |
-| 可辨识联合与 `assertNever` 穷尽检查 | `SaveState` 状态机 | <a href={withBase('/docs/typescript/essentials/')}>结构化类型与收窄</a> |
+| 极简空壳与生命周期日志 | `package.json` · `src/main/index.ts` · `index.html` | <a href={withBase('/docs/start/quick-start/')}>快速开始</a> |
+| 迷你 `ControlPlane` 白名单演示 | `control-demo.mjs` | <a href={withBase('/docs/start/big-picture/')}>全景架构</a> |
+| 多入口构建与 `NODE_ENV` 固化 | `electron.vite.config.ts` | <a href={withBase('/docs/start/repo-tour/')}>目录与构建</a> |
+| AI 约束提示词与自检命令 | `check-architecture.mjs` 等 | <a href={withBase('/docs/start/roadmap/')}>AI 编码协作</a> |
+| 浅拷贝与闭包运行示例 | `shallow-copy.mjs` | <a href={withBase('/docs/typescript/js-ts-basics/')}>JS 运行机制</a> |
+| 可辨识联合与 `assertNever` | `SyncState` 状态机 | <a href={withBase('/docs/typescript/essentials/')}>类型与收窄</a> |
 | `IpcArgs` 与双端契约类型推导 | `src/shared/ipc-types.ts` | <a href={withBase('/docs/typescript/type-gymnastics/')}>泛型与契约推导</a> |
-| 级联取消与有界网络流读取 | `cancellation.ts` · `readBoundedStream` | <a href={withBase('/docs/typescript/async-and-zod/')}>异步模型与 Zod</a> |
-| 30 行双视图分栏窗口 | `BaseWindow + WebContentsView` | <a href={withBase('/docs/electron/process-model/')}>进程与多视图管理</a> |
-| Flavor 隔离、单实例锁与退出排空 | `flavor.ts` · `src/main/index.ts` | <a href={withBase('/docs/electron/process-model/')}>进程与多视图管理</a> |
-| `app://bundle/` 特权协议 | `src/main/protocol.ts` | <a href={withBase('/docs/electron/process-model/')}>进程与多视图管理</a> |
-| 多视图控制器与空闲回收 | `content-surface-controller.ts` · `surface-reap-policy.ts` | <a href={withBase('/docs/electron/process-model/')}>进程与多视图管理</a> |
-| IPC 错误还原与发送方校验 | `ipc-error.ts` · `assert-sender.ts` | <a href={withBase('/docs/electron/ipc-bridge/')}>类型安全 IPC</a> |
-| 四段式目录选择模块 | `workspace.ts` · `workspace-ipc.ts` · `workspaceBridge.ts` | <a href={withBase('/docs/electron/ipc-bridge/')}>类型安全 IPC</a> |
-| 声明式 IPC 契约引擎 | `src/shared/ipc-contract.ts` | <a href={withBase('/docs/electron/ipc-bridge/')}>类型安全 IPC</a> |
-| NoteDesk Vue 3 编辑器组件 | `src/renderer/src/NoteEditor.vue` | <a href={withBase('/docs/electron/renderer-vue/')}>Vue 3 与流式 UI</a> |
-| 引用计数共享 Composable | `createSharedComposable.ts` | <a href={withBase('/docs/electron/renderer-vue/')}>Vue 3 与流式 UI</a> |
-| 单调 `eventTick` 状态调和器 | `status-reconciler.ts` | <a href={withBase('/docs/electron/renderer-vue/')}>Vue 3 与流式 UI</a> |
-| 流式 `snapshot` / `delta` 投影 | `stream-summary.ts` | <a href={withBase('/docs/electron/renderer-vue/')}>Vue 3 与流式 UI</a> |
-| 语义 Token 与双层惰性 i18n | `tokens.css` · `i18n/index.ts` | <a href={withBase('/docs/electron/renderer-vue/')}>Vue 3 与流式 UI</a> |
-| 分级 `webPreferences`、导航守卫与 CSP | `security.ts` · `csp.ts` | <a href={withBase('/docs/electron/security/')}>安全基线与 Fuses</a> |
+| 级联取消与有界网络流读取 | `cancellation.ts` · `readBoundedStream` | <a href={withBase('/docs/typescript/async-and-zod/')}>异步与边界校验</a> |
+| Flavor 隔离与单实例深链唤醒 | `flavor.ts` · `src/main/index.ts` | <a href={withBase('/docs/electron/process-model/')}>三进程与生命周期</a> |
+| 重入安全退出排空 | `before-quit` 拦截序列 | <a href={withBase('/docs/electron/process-model/')}>三进程与生命周期</a> |
+| 双视图分栏最小实现 | `src/main/split-window.ts` | <a href={withBase('/docs/electron/multi-view/')}>多视图与特权协议</a> |
+| `app://bundle/` 特权协议 | `src/main/protocol.ts` | <a href={withBase('/docs/electron/multi-view/')}>多视图与特权协议</a> |
+| 多视图控制器与空闲回收 | `content-surface-controller.ts` · `surface-reap-policy.ts` | <a href={withBase('/docs/electron/multi-view/')}>多视图与特权协议</a> |
+| IPC 错误还原与发送方校验 | `ipc-error.ts` · `assert-sender.ts` | <a href={withBase('/docs/electron/ipc-bridge/')}>IPC 通信与桥接</a> |
+| 四段式工作区目录模块 | `workspace.ts` · `workspace-ipc.ts` · `workspaceBridge.ts` | <a href={withBase('/docs/electron/ipc-bridge/')}>IPC 通信与桥接</a> |
+| 声明式 IPC 契约引擎 | `src/shared/ipc-contract.ts` | <a href={withBase('/docs/electron/ipc-contract/')}>声明式 IPC 契约</a> |
+| 听写浮层契约接入示例 | `dictation-contract.ts` | <a href={withBase('/docs/electron/ipc-contract/')}>声明式 IPC 契约</a> |
+| Vue 3 工作区选择组件 | `WorkspacePicker.vue` | <a href={withBase('/docs/electron/renderer-vue/')}>Vue 3 与状态分层</a> |
+| 引用计数共享 Composable | `createSharedComposable.ts` | <a href={withBase('/docs/electron/renderer-vue/')}>Vue 3 与状态分层</a> |
+| 语义 Token 与双层惰性 i18n | `tokens.css` · `i18n/index.ts` | <a href={withBase('/docs/electron/renderer-vue/')}>Vue 3 与状态分层</a> |
+| 单调 `eventTick` 状态调和器 | `status-reconciler.ts` | <a href={withBase('/docs/electron/streaming-ui/')}>竞态调和与流式 UI</a> |
+| 流式 `snapshot` 与 `delta` 投影 | `stream-conversation.ts` | <a href={withBase('/docs/electron/streaming-ui/')}>竞态调和与流式 UI</a> |
+| 分级 `webPreferences` 与导航守卫 | `security.ts` · `csp.ts` | <a href={withBase('/docs/electron/security/')}>安全基线与 Fuses</a> |
 | 签名后 Fuses 回读校验 | `scripts/verify-fuses.mjs` | <a href={withBase('/docs/electron/security/')}>安全基线与 Fuses</a> |
 | 单源敏感文件判定 | `src/shared/sensitive-files.ts` | <a href={withBase('/docs/electron/security/')}>安全基线与 Fuses</a> |
 | 隐私脱敏与令牌桶防洪 | `src/main/services/telemetry.ts` | <a href={withBase('/docs/electron/security/')}>安全基线与 Fuses</a> |
 | 滚动磁盘日志与代理抓包 | `services/logger.ts` · `dev-with-proxy.mjs` | <a href={withBase('/docs/electron/debugging/')}>调试与故障排查</a> |
 | Windows 退出码精确分类器 | `classify-renderer-exit.ts` | <a href={withBase('/docs/electron/debugging/')}>调试与故障排查</a> |
-| 统一控制面路由 | `control-plane/`（3 文件） | <a href={withBase('/docs/runtime/architecture/')}>控制面与双传输</a> |
-| `fd-rpc` 与鉴权 WebSocket 服务端 | `runtime-shared/src/{protocol,fd-rpc,ws-server}.ts` | <a href={withBase('/docs/runtime/architecture/')}>控制面与双传输</a> |
-| 代际串行总闸 | `session-coordinator.ts` | <a href={withBase('/docs/runtime/lifecycle-and-stream/')}>串行总闸与流式链路</a> |
-| `pid + processStartTime` 锁校验 | `runner-lock.ts` | <a href={withBase('/docs/runtime/lifecycle-and-stream/')}>串行总闸与流式链路</a> |
-| 能力协商客户端与 `TurnDispatcher` | `client.ts` · `turn-dispatcher.ts` | <a href={withBase('/docs/runtime/lifecycle-and-stream/')}>串行总闸与流式链路</a> |
-| SQLite WAL 幂等迁移与单测 | `migrations.ts` · `migrations.test.ts` | <a href={withBase('/docs/runtime/storage-and-gates/')}>持久化与物理裁剪</a> |
-| 流式 JSONL 与 Keyset 分页 | `jsonl.ts` · `notes.ts` | <a href={withBase('/docs/runtime/storage-and-gates/')}>持久化与物理裁剪</a> |
-| 特性目录、到期门禁与产物扫描 | `feature-catalog.json` · 3 个脚本 | <a href={withBase('/docs/runtime/storage-and-gates/')}>持久化与物理裁剪</a> |
-| `electron-builder` 与结构断言 | `electron-builder.yml` · `after-pack.cjs` | <a href={withBase('/docs/engineering/build-release/')}>构建与自动更新</a> |
-| 更新二次确认与 dry-run 上传 | `updater.ts` · `upload-release.mjs` | <a href={withBase('/docs/engineering/build-release/')}>构建与自动更新</a> |
-| Rust `napi-rs` 与多平台加载器 | `native/crates/host-kit/` · `native-loader.ts` | <a href={withBase('/docs/engineering/native-and-platform/')}>Rust 与跨平台治理</a> |
-| `MAX_PATH` 解析与零孤儿进程托管 | `bundle-path.ts` · `process-supervisor.ts` · `env.ts` | <a href={withBase('/docs/engineering/native-and-platform/')}>Rust 与跨平台治理</a> |
-| 架构与密钥静态门禁 | `check-architecture.mjs` · `check-secrets.mjs` | <a href={withBase('/docs/engineering/testing-ci/')}>三层验证与 E2E</a> |
-| Playwright 夹具与真实包烟雾验收 | `tests/e2e/harness.ts` · `smoke-packaged.mjs` | <a href={withBase('/docs/engineering/testing-ci/')}>三层验证与 E2E</a> |
+| 内核四层架构与控制面路由 | `control-plane/` 3 个文件 | <a href={withBase('/docs/runtime/control-plane/')}>内核分层与控制面</a> |
+| JSON-RPC 信封与路由表 | `packages/runtime-shared/src/protocol.ts` | <a href={withBase('/docs/runtime/transport/')}>双传输 JSON-RPC</a> |
+| `fd-rpc` 与回环鉴权服务端 | `fd-rpc.ts` · `ws-server.ts` | <a href={withBase('/docs/runtime/transport/')}>双传输 JSON-RPC</a> |
+| 代际串行协调器 | `session-coordinator.ts` | <a href={withBase('/docs/runtime/session-coordinator/')}>生命周期串行总闸</a> |
+| `pid + processStartTime` 锁校验 | `runner-lock.ts` | <a href={withBase('/docs/runtime/session-coordinator/')}>生命周期串行总闸</a> |
+| 能力协商客户端 | `packages/runtime-shared/src/client.ts` | <a href={withBase('/docs/runtime/turn-pipeline/')}>能力协商与执行链路</a> |
+| 可选增强降级与 `TurnDispatcher` | `optional-enhancement.ts` · `turn-dispatcher.ts` | <a href={withBase('/docs/runtime/turn-pipeline/')}>能力协商与执行链路</a> |
+| SQLite WAL 幂等迁移与单测 | `migrations.ts` · `migrations.test.ts` | <a href={withBase('/docs/runtime/storage/')}>持久化与流式分页</a> |
+| 流式 JSONL 与 Keyset 分页 | `jsonl.ts` · `conversations.ts` | <a href={withBase('/docs/runtime/storage/')}>持久化与流式分页</a> |
+| 特性目录与物理裁剪插件 | `feature-catalog.json` · `feature-folding-plugin.ts` | <a href={withBase('/docs/runtime/feature-gates/')}>特性物理裁剪</a> |
+| 到期门禁与产物残留扫描 | `check-feature-catalog.mjs` · `scan-stable-artifact.mjs` | <a href={withBase('/docs/runtime/feature-gates/')}>特性物理裁剪</a> |
+| `electron-builder` 与结构断言 | `electron-builder.yml` · `after-pack.cjs` | <a href={withBase('/docs/engineering/packaging/')}>ASAR 打包与门禁</a> |
+| 系统签名公证与更新退出守卫 | `entitlements.mac.plist` · `updater.ts` | <a href={withBase('/docs/engineering/signing-updater/')}>签名公证与自动更新</a> |
+| dry-run 发布上传与双身份 | `upload-release.mjs` | <a href={withBase('/docs/engineering/signing-updater/')}>签名公证与自动更新</a> |
+| 依赖门禁与 Rust `napi-rs` | `check-deps.mjs` · `native/crates/host-kit/` | <a href={withBase('/docs/engineering/native-addon/')}>Monorepo 与原生扩展</a> |
+| 多平台原生加载器 | `native-loader.ts` | <a href={withBase('/docs/engineering/native-addon/')}>Monorepo 与原生扩展</a> |
+| `MAX_PATH` 解析与零孤儿进程托管 | `bundle-path.ts` · `process-supervisor.ts` · `env.ts` | <a href={withBase('/docs/engineering/cross-platform/')}>跨平台与进程回收</a> |
+| 分环境 `tsconfig` 与架构扫描 | `tsconfig.*.json` · `check-architecture.mjs` | <a href={withBase('/docs/engineering/static-gates/')}>静态门禁与单测</a> |
+| 密钥扫描与 `mkdtemp` 锁单测 | `check-secrets.mjs` · `runner-lock.test.ts` | <a href={withBase('/docs/engineering/static-gates/')}>静态门禁与单测</a> |
+| Playwright 夹具与真实包烟雾验收 | `tests/e2e/harness.ts` · `smoke-packaged.mjs` | <a href={withBase('/docs/engineering/e2e-testing/')}>Playwright 端到端测试</a> |
 
----
-
-## 三、官方文档导航
+## 官方文档导航
 
 - **Electron**：[官方文档](https://www.electronjs.org/docs/latest/) · [进程模型](https://www.electronjs.org/docs/latest/tutorial/process-model) · [上下文隔离](https://www.electronjs.org/docs/latest/tutorial/context-isolation) · [安全清单](https://www.electronjs.org/docs/latest/tutorial/security) · [WebContentsView](https://www.electronjs.org/docs/latest/api/web-contents-view) · [Fuses](https://www.electronjs.org/docs/latest/tutorial/fuses)
 - **语言与框架**：[TypeScript Handbook](https://www.typescriptlang.org/docs/handbook/intro.html) · [MDN JavaScript](https://developer.mozilla.org/zh-CN/docs/Web/JavaScript) · [Vue 3 指南](https://cn.vuejs.org/guide/introduction.html) · [Node `node:sqlite`](https://nodejs.org/api/sqlite.html) · [Zod](https://zod.dev/) · [JSON-RPC 2.0](https://www.jsonrpc.org/specification)

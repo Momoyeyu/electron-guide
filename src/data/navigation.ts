@@ -15,10 +15,10 @@ export interface ModuleMeta {
 export const modules: ModuleMeta[] = [
   {
     id: 'start',
-    title: '快速开始与工程起步',
+    title: '快速起步',
     shortTitle: '快速开始',
-    tagline: '先 5 步跑起最小桌面应用，再展开工程全景',
-    description: '从零运行最小笔记应用 NoteDesk、桌面壳与本地运行时全景架构、electron-vite 三端工作流与 AI 编码守则。',
+    tagline: '先跑起最小空壳看清生命周期，再展开工程全景',
+    description: '从极简空壳与生命周期起步，掌握桌面全景架构、electron-vite 三端构建与 AI 编码守则。',
     level: '必读',
     colorFrom: '#3B82F6',
     colorTo: '#8B5CF6',
@@ -28,7 +28,7 @@ export const modules: ModuleMeta[] = [
   },
   {
     id: 'typescript',
-    title: 'JS/TS 核心速成',
+    title: 'JS 与 TypeScript',
     shortTitle: 'TypeScript',
     tagline: '读懂现代语法、类型契约与异步边界',
     description: 'Node 与 Chromium 宿主、模块工具链、ESM 语法、结构化类型与可辨识联合、泛型契约推导、事件循环与 Zod 边界校验。',
@@ -41,7 +41,7 @@ export const modules: ModuleMeta[] = [
   },
   {
     id: 'electron',
-    title: 'Electron 架构与实战',
+    title: 'Electron 核心',
     shortTitle: 'Electron',
     tagline: '三进程隔离、类型安全 IPC 与响应式 UI',
     description: 'Main/Preload/Renderer 隔离模型、多视图组合、四段式 IPC 契约模板、Vue 3 状态流与竞态守卫、二进制加固与多进程调试。',
@@ -54,7 +54,7 @@ export const modules: ModuleMeta[] = [
   },
   {
     id: 'runtime',
-    title: '本地运行时与控制面',
+    title: '运行时内核',
     shortTitle: '运行时内核',
     tagline: '壳与内核解耦、串行生命周期总闸与流式协议',
     description: '统一控制面路由、fd-rpc 与回环 WebSocket JSON-RPC、代际串行协调器、动态能力协商、SQLite 迁移与有界内存流式处理。',
@@ -67,7 +67,7 @@ export const modules: ModuleMeta[] = [
   },
   {
     id: 'engineering',
-    title: '桌面端工程化交付',
+    title: '工程化交付',
     shortTitle: '工程化',
     tagline: '打包归档、签名更新、原生扩展与质量门禁',
     description: 'app.asar 与签名公证、electron-updater 增量更新、Rust napi-rs 原生模块、跨平台进程回收、Vitest 与 Playwright E2E。',
@@ -80,7 +80,7 @@ export const modules: ModuleMeta[] = [
   },
   {
     id: 'cheatsheet',
-    title: '拿来即用速查手册',
+    title: '速查手册',
     shortTitle: '速查手册',
     tagline: '命令、配置模板、报错对照与术语导航',
     description: '高频 pnpm 与构建命令、最小工程配置集合、常见报错定位表、核心术语表与官方文档导航。',

@@ -1,21 +1,19 @@
 ---
-title: 桌面安全基线、Fuses 加固与隐私保护
-description: 建立 Electron 四层纵深防御，跑通敏感文件拦截、Fuses 签名后回读校验与异常上报令牌桶限流，守住 NoteDesk 的本机权限边界。
+title: 安全基线与 Fuses
+description: 渲染进程隔离、导航白名单、二进制熔断回读、敏感文件拦截与遥测防洪。
 module: electron
-order: 4
-badge: 安全红线
-tags: [webPreferences, Fuses, CSP, 敏感文件, 隐私脱敏, 令牌桶限流]
+order: 7
+badge: 安全
+tags: [webPreferences, Fuses, CSP, 敏感文件, 限流]
 ---
 
-桌面应用握有用户本机的文件读写与进程执行权限。网页端一个普通的 XSS，在 Electron 里一旦越过桥接边界，就会变成远程代码执行或本地密钥泄露。
-
-安全设计不能靠单一开关，必须叠四层防线：**二进制出厂加固 → 渲染与 Preload 隔离 → 主进程入口边界 → 数据与遥测隐私红线**。
+桌面应用握有本机文件与进程权限，网页端一个 XSS 越过桥接即演变为远程代码执行。安全必须叠四层防线：**二进制出厂加固 → 渲染与 Preload 隔离 → 主进程入口边界 → 数据与遥测隐私红线**。
 
 ![Electron 桌面应用四层纵深安全防御](/figures/electron/security-defense-layers.svg)
 
-## 一、第 2 层：渲染进程基线与子框架零桥接
+## 渲染进程安全基线
 
-所有窗口和视图统一从工厂取 `webPreferences`，按信任级别分区：
+所有窗口与视图统一从工厂取 `webPreferences`，按信任级别隔离分区：
 
 ```ts
 // src/main/security.ts
@@ -38,19 +36,34 @@ export function webPreferencesBaseline(trust: ViewTrustLevel, preload?: string):
 }
 ```
 
-Preload 默认会在每个 iframe 中执行。页面内嵌第三方预览 iframe 时，必须在首行阻断桥接暴露：
+Preload 默认在每个 iframe 中执行，首行必须阻断子框架桥接暴露：
 
 ```ts
-// src/preload/index.ts
 if (process.isMainFrame) {
   contextBridge.exposeInMainWorld('desktopApi', Object.freeze({ workspace: workspaceApi }));
 }
-// 非主框架直接结束执行，iframe 内 window.desktopApi 为 undefined
 ```
 
-### 导航与外链协议白名单
+开发态 Vite 页面通过响应头钩子注入兼容 HMR 的 CSP：
 
-拦截窗口内跳转与 `window.open`，仅把 `https:` 和 `mailto:` 交给系统浏览器：
+```ts
+// src/main/csp.ts
+import { app, session } from 'electron';
+
+export function installDevelopmentCsp(): void {
+  if (app.isPackaged || !process.env.ELECTRON_RENDERER_URL) return;
+  const dev = process.env.ELECTRON_RENDERER_URL;
+  const csp = `default-src 'self'; script-src 'self' 'unsafe-eval' ${dev}; style-src 'self' 'unsafe-inline' ${dev}; connect-src 'self' ${dev} ${dev.replace(/^http/, 'ws')}; object-src 'none'`;
+
+  session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
+    cb({ responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [csp] } });
+  });
+}
+```
+
+## 导航与外链白名单
+
+拦截窗口内跳转与 `window.open`，仅把 `https:` 与 `mailto:` 交给系统浏览器：
 
 ```ts
 // src/main/security.ts（续）
@@ -91,32 +104,12 @@ function isAllowedNav(target: string, trust: ViewTrustLevel): boolean {
 }
 ```
 
-### 开发态动态 CSP
+## 二进制熔断与回读
 
-生产环境由 `app://bundle/` 协议注入 CSP；开发态页面来自 Vite Dev Server，用响应头钩子注入兼容 HMR 的策略：
-
-```ts
-// src/main/csp.ts
-import { app, session } from 'electron';
-
-export function installDevelopmentCsp(): void {
-  if (app.isPackaged || !process.env.ELECTRON_RENDERER_URL) return;
-  const dev = process.env.ELECTRON_RENDERER_URL;
-  const csp = `default-src 'self'; script-src 'self' 'unsafe-eval' ${dev}; style-src 'self' 'unsafe-inline' ${dev}; connect-src 'self' ${dev} ${dev.replace(/^http/, 'ws')}; object-src 'none'`;
-
-  session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
-    cb({ responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [csp] } });
-  });
-}
-```
-
----
-
-## 二、第 1 层：Electron Fuses 与签名后回读校验
-
-运行期 JS 配置可能被篡改，Fuses 直接把安全开关烧进 Electron 二进制。在 `electron-builder.yml` 中声明：
+运行期 JS 配置可能被篡改，Fuses 直接把安全开关烧进 Electron 二进制：
 
 ```yaml
+# electron-builder.yml（节选）
 electronFuses:
   runAsNode: false
   enableCookieEncryption: true
@@ -126,7 +119,7 @@ electronFuses:
   onlyLoadAppFromAsar: true
 ```
 
-打包签名完成后，回读最终二进制逐项断言，任一不符立即中止发版：
+签名完成后回读最终二进制逐项断言，任一偏离立即中止发版：
 
 ```mjs
 #!/usr/bin/env node
@@ -163,24 +156,18 @@ if (failures.length > 0) {
 console.log(`[verify-fuses] OK: all ${EXPECTED.size} fuses verified on ${binaryPath}`);
 ```
 
-```bash
-node scripts/verify-fuses.mjs release/mac-arm64/NoteDesk.app/Contents/MacOS/NoteDesk
-```
-
 输出：
 
 ```text
-[verify-fuses] OK: all 6 fuses verified on /Users/you/notedesk/release/mac-arm64/NoteDesk.app/Contents/MacOS/NoteDesk
-# 若有人误开了 RunAsNode：
-# [verify-fuses] FAIL-CLOSED: .../NoteDesk
+[verify-fuses] OK: all 6 fuses verified on release/mac-arm64/ExampleApp.app/Contents/MacOS/ExampleApp
+# 若 RunAsNode 被误开启：
+# [verify-fuses] FAIL-CLOSED: .../ExampleApp
 # Fuse[0] expected "0" but got "1"
 ```
 
----
+## 敏感文件单源拦截
 
-## 三、第 4 层：单源敏感文件拦截实测
-
-NoteDesk 导出附件或把文件发给远端模型前，所有链路必须调用同一份判定清单，禁止各业务各抄一份正则：
+所有文件读取、上传与导出链路统一调用同一份判定清单：
 
 ```ts
 // src/shared/sensitive-files.ts
@@ -207,15 +194,13 @@ export function partitionSensitiveFiles(paths: readonly string[]) {
 }
 ```
 
-传入一组 NoteDesk 附件路径实测：
-
 ```ts
 const result = partitionSensitiveFiles([
-  '/notes/weekly.md',
-  '/notes/.env.local',
+  '/workspace/design.md',
+  '/workspace/.env.local',
   '/Users/you/.ssh/id_ed25519',
   '/certs/server.pem',
-  '/notes/diagram.pub',
+  '/workspace/public.pub',
 ]);
 console.log(result);
 ```
@@ -224,18 +209,14 @@ console.log(result);
 
 ```text
 {
-  allowed: [ '/notes/weekly.md', '/notes/diagram.pub' ],
-  blocked: [ '/notes/.env.local', '/Users/you/.ssh/id_ed25519', '/certs/server.pem' ]
+  allowed: [ '/workspace/design.md', '/workspace/public.pub' ],
+  blocked: [ '/workspace/.env.local', '/Users/you/.ssh/id_ed25519', '/certs/server.pem' ]
 }
 ```
 
----
+## 遥测隐私与防洪
 
-## 四、异常上报隐私守卫与令牌桶防洪实测
-
-监控 SDK 有两条铁律：关闭 DOM / Console 面包屑（元素属性和日志常带本地路径）；普通诊断写 `AppLogger`，禁止用消息上报接口刷爆异常配额。
-
-用令牌桶给 `beforeSend` 加上限流与冷却：
+关闭 DOM 与 Console 面包屑防止本地路径外泄；普通诊断写本地日志，异常上报经令牌桶限流：
 
 ```ts
 // src/main/services/telemetry.ts
@@ -281,7 +262,7 @@ export function initPrivacySafeTelemetry(dsn: string): void {
 }
 ```
 
-模拟断网重试在 1 秒内连续触发 6 次异常上报：
+模拟 1 秒内连续触发 6 次上报：
 
 ```ts
 const guard = createFloodGuard({ capacity: 3, refillPerMinute: 1, cooldownMs: 60_000 });
@@ -301,4 +282,4 @@ attempt 5: SUPPRESSED
 attempt 6: SUPPRESSED
 ```
 
-前 3 次消耗完桶内令牌，第 4 次触发冷却静默，后续重试不会打爆线上配额。本地 Access Token 统一用 Electron `safeStorage.encryptString` 加密后再落盘。
+本地 Access Token 使用 `safeStorage.encryptString` 加密后再落盘。

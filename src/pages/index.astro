@@ -14,10 +14,10 @@ const firstDocFor = (id: string) => {
 };
 
 const featured = [
-  { id: 'start/quick-start', label: '5 步跑起第一个 Electron 桌面应用' },
-  { id: 'electron/ipc-bridge', label: '四段式模块与声明式 IPC 契约' },
-  { id: 'electron/renderer-vue', label: 'Vue 3 流式 UI 与单调 tick 竞态调和' },
-  { id: 'runtime/lifecycle-and-stream', label: '代际串行总闸与三级会话身份' },
+  { id: 'start/quick-start', label: '极简空壳启动与生命周期事件顺序' },
+  { id: 'electron/ipc-contract', label: '一份契约生成双端类型安全桥接' },
+  { id: 'electron/streaming-ui', label: '单调 eventTick 调和与流式增量投影' },
+  { id: 'runtime/session-coordinator', label: '代际串行总闸与切号零串数据' },
 ];
 ---
 
@@ -41,10 +41,10 @@ const featured = [
         <span class="bg-gradient-to-r from-[#007aff] via-[#5856D6] to-[#AF52DE] bg-clip-text text-transparent">Guide</span>
       </h1>
       <p class="text-lg md:text-xl text-gray-600 dark:text-gray-400 mb-3 font-medium">
-        打通跨进程边界、壳与内核解耦、流式协议、安全加固与桌面交付的完整工程闭环
+        30 篇单主题实战指南 从最小空壳走到工业级桌面交付
       </p>
       <p class="text-sm text-gray-500 dark:text-gray-500 mb-10 max-w-2xl mx-auto leading-relaxed">
-        JS/TS 核心机制 · 三进程与多视图 · 声明式 IPC 契约 · Vue 3 状态流 · 控制面与运行时内核 · 原生扩展与 E2E 测试
+        JS 与 TypeScript · 三进程与多视图 · 声明式 IPC 契约 · Vue 3 流式 UI · 运行时内核 · 工程化交付
       </p>
       <div class="flex flex-col sm:flex-row gap-3 justify-center">
         <a href={firstDocFor('start')} class="group inline-flex items-center justify-center gap-2 px-8 py-3.5 bg-gray-900 dark:bg-white text-white dark:text-gray-900 rounded-xl font-semibold hover:bg-gray-800 dark:hover:bg-gray-100 transition-all duration-300 shadow-lg shadow-gray-900/10 dark:shadow-white/10 cursor-pointer">

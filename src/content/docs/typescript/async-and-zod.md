@@ -1,21 +1,19 @@
 ---
-title: 单线程异步模型、取消与运行时边界校验
-description: 结合 Event Loop 图解跑通宏/微任务顺序、Promise.allSettled 容错、AbortController 超时取消与 Zod 边界校验，并给出级联取消与有界流读取生产模块。
+title: 异步与边界校验
+description: 事件循环队列、并发容错、级联取消、有界流读取与 Zod 运行时校验。
 module: typescript
 order: 4
 badge: 高频坑
-tags: [事件循环, Promise.allSettled, AbortController, 级联取消, Zod]
+tags: [事件循环, Promise.allSettled, AbortController, Zod]
 ---
 
-NoteDesk 同时跑着自动保存、全文搜索和 AI 摘要。为什么网络请求已经返回，界面却晚了一拍才刷新？为什么切换笔记后，上一个慢搜索的结果突然覆盖了新笔记？答案都藏在事件循环与取消协议里。
+JS 主线程只有一个调用栈。理解微任务与宏任务的调度顺序，以及取消信号如何沿调用链传播，是编写无阻塞桌面应用的基础。
 
-## 一、Event Loop：同步、微任务与宏任务
+## 事件循环队列
 
-JS 主线程只有一个调用栈。宿主完成异步 I/O 后，把回调放进两类队列：**微任务队列**每次调用栈清空后一次性排空；**宏任务队列**每轮只取一个，取完立刻再排空微任务。
+调用栈清空后先一次性排空**微任务队列**，再取下一个**宏任务**执行：
 
 ![单线程 Event Loop 同步代码、微任务队列与宏任务队列的执行顺序](/figures/typescript/event-loop-queues.svg)
-
-把下面 10 行保存为 `loop.mjs` 运行：
 
 ```js
 console.log('1: sync');
@@ -33,22 +31,19 @@ console.log('2: sync end');
 4: macrotask
 ```
 
-同步代码先跑完，接着排空 `Promise.then` 微任务，最后才轮到 `setTimeout` 宏任务。因此主进程一旦调用 `execFileSync` 或大文件 `readFileSync` 卡住调用栈，所有微任务、IPC 与窗口事件都会一起冻结。
+主进程调用 `execFileSync` 或大文件 `readFileSync` 会冻结调用栈，导致所有微任务、IPC 与窗口事件一起停摆。
 
----
+## 并发与取消实验
 
-## 二、三个必跑小实验：并发容错、超时取消与 Zod 拦截
+### 并发容错
 
-### 1. `Promise.allSettled`：单个源失败不拖垮批量刷新
-
-`Promise.all` 遇到任一拒绝就整体失败。NoteDesk 同时刷新本地笔记与云端摘要时，需要逐项汇总结果：
+`Promise.all` 任一失败即整体拒绝，`Promise.allSettled` 等待全部落定并逐项汇总：
 
 ```js
 const results = await Promise.allSettled([
-  Promise.resolve('本地笔记已刷新'),
-  Promise.reject(new Error('云端超时')),
+  Promise.resolve('local index ready'),
+  Promise.reject(new Error('remote timeout')),
 ]);
-
 for (const r of results) {
   console.log(r.status === 'fulfilled' ? `OK: ${r.value}` : `FAIL: ${r.reason.message}`);
 }
@@ -57,13 +52,11 @@ for (const r of results) {
 输出：
 
 ```text
-OK: 本地笔记已刷新
-FAIL: 云端超时
+OK: local index ready
+FAIL: remote timeout
 ```
 
-### 2. `AbortController`：超时与主动取消
-
-`AbortSignal.timeout(ms)` 会在到期时中止信号，`fetch` 与流读取原生识别它：
+### 超时取消
 
 ```js
 const slowTask = (signal) =>
@@ -82,19 +75,17 @@ try {
 TimeoutError: The operation was aborted due to timeout
 ```
 
-### 3. Zod：在信任边界拦下脏数据
+### Zod 边界拦截
 
-TypeScript 类型在运行期已被擦除，渲染层完全可能传来 `{ content: 42 }`。用 Zod 在入口处解析：
+TS 类型在运行期已被擦除，外部载荷必须经过 Zod 校验：
 
 ```ts
 import { z } from 'zod';
 
-const SaveNoteSchema = z.object({ content: z.string().max(100_000) }).strict();
-const parsed = SaveNoteSchema.safeParse({ content: 42 });
+const ReadReqSchema = z.object({ path: z.string().min(1) }).strict();
+const parsed = ReadReqSchema.safeParse({ path: 42 });
 
-if (!parsed.success) {
-  console.log(parsed.error.issues[0]);
-}
+if (!parsed.success) console.log(parsed.error.issues[0]);
 ```
 
 输出：
@@ -104,45 +95,36 @@ if (!parsed.success) {
   code: 'invalid_type',
   expected: 'string',
   received: 'number',
-  path: [ 'content' ],
+  path: [ 'path' ],
   message: 'Expected string, received number'
 }
 ```
 
----
+## 级联取消作用域
 
-## 三、生产模块 1：级联取消作用域 `src/shared/cancellation.ts`
-
-一次用户取消往往需要同时中断：渲染层请求 → 主进程 RPC → 可选检索 → 模型流。用下面的辅助器把多个父级信号级联到下游，并在结束时释放监听器：
+多个上游信号（连接断开、用户取消、超时）组合成单一信号，结束时统一释放监听器：
 
 ```ts
+// src/shared/cancellation.ts
 export interface CancellationScope {
   readonly controller: AbortController;
   readonly signal: AbortSignal;
   dispose(): void;
 }
 
-export function createCancellationScope(
-  parents: ReadonlyArray<AbortSignal | undefined> = [],
-): CancellationScope {
+export function createCancellationScope(parents: ReadonlyArray<AbortSignal | undefined> = []): CancellationScope {
   const controller = new AbortController();
   const active = parents.filter((s): s is AbortSignal => s !== undefined);
-
   const onAbort = (e: Event): void => controller.abort((e.currentTarget as AbortSignal).reason);
+
   for (const p of active) {
-    if (p.aborted) {
-      controller.abort(p.reason);
-      break;
-    }
+    if (p.aborted) { controller.abort(p.reason); break; }
     p.addEventListener('abort', onAbort, { once: true });
   }
-
   return {
     controller,
     signal: controller.signal,
-    dispose() {
-      for (const p of active) p.removeEventListener('abort', onAbort);
-    },
+    dispose() { for (const p of active) p.removeEventListener('abort', onAbort); },
   };
 }
 
@@ -153,13 +135,11 @@ export function throwIfAborted(signal: AbortSignal): void {
 }
 ```
 
-**跨进程取消**：`AbortSignal` 无法跨进程序列化。主进程用 `Map<string, AbortController>` 按 `requestId` 或 `conversationKey` 保存控制器，收到取消消息时精确调用 `.abort()`。
+跨进程取消无法直接传 `AbortSignal`，主进程用 `Map<string, AbortController>` 按 `requestId` 保存控制器，收到取消消息时调用 `.abort()`。
 
----
+## 有界网络流读取
 
-## 四、生产模块 2：有界网络流读取
-
-直接 `await res.text()` 会把整个响应体载入堆内存。拉取远程大模型流或大文件时，逐块读取并卡死字节上限与超时：
+避免 `await res.text()` 一次性载入内存，逐块读取并施加字节上限与超时：
 
 ```ts
 import { createCancellationScope, throwIfAborted } from './cancellation';
@@ -201,7 +181,4 @@ export async function readBoundedStream(res: Response, opts: BoundedStreamOption
 }
 ```
 
-两个细节：
-
-- 用 `parts: string[]` 收集片段、末尾一次 `.join('')`，避免高频小块反复拼接字符串。
-- `finally` 中同时 `dispose()` 监听器并 `reader.cancel()`，确保异常与取消时底层连接立即关闭。
+用数组收集片段、末尾一次 `.join('')`，避免高频小块拼接带来的字符串重复分配。

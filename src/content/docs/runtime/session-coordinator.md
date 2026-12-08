@@ -1,19 +1,22 @@
 ---
-title: 生命周期串行总闸、能力协商与流式执行链路
-description: 跑通 RuntimeSessionCoordinator 切号打断旧代际请求的实测，落地 pid + 启动时间锁校验、动态能力协商与并发对话精确取消。
+title: 生命周期串行总闸
+description: 代际串行协调器阻断切号跨账号串数据，按进程启动时间校验锁归属。
 module: runtime
-order: 2
+order: 3
 badge: 硬核实战
-tags: [RuntimeSessionCoordinator, 代际隔离, runner.lock, capabilities.get, TurnDispatcher]
+tags: [RuntimeSessionCoordinator, 代际隔离, runner.lock]
 ---
 
-假设 NoteDesk 正在为账号 A 生成一份耗时 10 秒的总结，用户中途切换到了账号 B。如果内核切换期间旧请求继续写入，就会把 A 的笔记内容写进 B 的会话。
-
-所有内核生命周期操作必须收敛到唯一串行总闸 `RuntimeSessionCoordinator`，并按风险分两类转换：**`SUPERSEDING`（取代型）** 入队即刻递增代际使旧请求失效；**`WRITER`（写者型）** 关闭新准入、等在途请求排空后再重启。
+账号 A 的长请求还在执行，用户切换到了账号 B。若缺少统一生命周期总闸，旧请求会把 A 的数据写进 B 的会话。所有内核启停、切号、登出、修复必须经 `RuntimeSessionCoordinator` 串行处理。
 
 ![RuntimeSessionCoordinator 的 WRITER 排空与 SUPERSEDING 代际失效](/figures/runtime/generation-gate.svg)
 
-## 一、完整实现：代际串行总闸 `RuntimeSessionCoordinator`
+## 两类生命周期转换
+
+- **`SUPERSEDING`（取代型）**：切号、登出、关闭。入队同步递增 `generation`，旧代际在途请求立即收到 `RuntimeUnavailableError`。
+- **`WRITER`（写者型）**：同身份重启、自愈修复。关闭新 reader 准入，等待在途请求排空后执行重启。
+
+## 串行协调器实现
 
 ```ts
 // src/main/runtime/errors.ts
@@ -63,7 +66,7 @@ export class RuntimeSessionCoordinator {
     if (this.phase === 'closed') return Promise.reject(new RuntimeUnavailableError('Closed', this.generation, this.phase));
 
     if (kind === 'SUPERSEDING') {
-      this.generation += 1; // 入队同步递增，旧代际立即作废
+      this.generation += 1;
       this.lifecycleAbort.abort(new RuntimeUnavailableError(`Superseded by ${reason}`, this.generation, 'transitioning'));
       this.lifecycleAbort = new AbortController();
     }
@@ -141,7 +144,7 @@ export class RuntimeSessionCoordinator {
           this.accepting = this.client !== null;
           this.opts.log?.('transition_done', { phase: this.phase, gen: this.generation });
         } catch {
-          this.client = null; this.phase = 'idle'; this.accepting = false; // fail-closed
+          this.client = null; this.phase = 'idle'; this.accepting = false;
         }
       }
     } finally {
@@ -164,9 +167,9 @@ export class RuntimeSessionCoordinator {
 }
 ```
 
-### 实测：`gen=1` 长请求中途切号，旧请求立即失败
+## 切号代际隔离实测
 
-用模拟内核客户端验证切号行为，保存为 `gate-demo.ts` 运行：
+`gen=1` 发出耗时请求，中途触发 `SUPERSEDING` 切号：
 
 ```ts
 const sleep = (ms: number, signal: AbortSignal) =>
@@ -187,13 +190,13 @@ const makeClient = (account: string): RuntimeRpcClient => ({
 const gate = new RuntimeSessionCoordinator({ log: (e, f) => console.log('[gate]', e, JSON.stringify(f)) });
 await gate.start(async () => makeClient('alice'));
 
-const oldReq = gate.call('notes.summarize').catch((e) => `${e.name} (gen=${e.generation})`);
+const oldReq = gate.call('conversations.send').catch((e) => `${e.name} (gen=${e.generation})`);
 await new Promise((r) => setTimeout(r, 10));
 const switched = gate.switchAccount(async () => makeClient('bob'));
 
 console.log('old request ->', await oldReq);
 await switched;
-console.log('new request ->', await gate.call('notes.list'));
+console.log('new request ->', await gate.call('conversations.list'));
 ```
 
 输出：
@@ -201,22 +204,18 @@ console.log('new request ->', await gate.call('notes.list'));
 ```text
 [gate] transition_queued {"kind":"SUPERSEDING","reason":"start","gen":1}
 [gate] transition_done {"phase":"ready","gen":1}
-[kernel:alice] start notes.summarize
+[kernel:alice] start conversations.send
 [gate] transition_queued {"kind":"SUPERSEDING","reason":"account-switch","gen":2}
 old request -> RuntimeUnavailableError (gen=2)
 [kernel:alice] closed
 [gate] transition_done {"phase":"ready","gen":2}
-[kernel:bob] start notes.list
+[kernel:bob] start conversations.list
 new request -> bob:done
 ```
 
-`alice` 的慢请求在切号入队瞬间就收到了 `RuntimeUnavailableError`，后续请求统一落到 `gen=2` 的 `bob` 实例上，不会跨账号串数据。
+## 锁文件归属校验
 
----
-
-## 二、`runner.lock`：按 `pid + processStartTime` 校验归属
-
-只记 `pid` 的锁文件在操作系统复用 PID 后会误判进程存活，甚至误杀无关进程。锁文件必须同时核对进程启动时间：
+只记 `pid` 的锁文件在操作系统复用 PID 后会误判存活甚至误杀无关进程，必须同时核对 `processStartTime`：
 
 ```ts
 // src/main/runtime/runner-lock.ts
@@ -287,7 +286,7 @@ export async function acquireRunnerLock(lockPath: string) {
       const live = await readProcessStartIdentity(existing.pid);
       if (live === null) { await unlink(lockPath).catch(() => undefined); continue; }
       if (live !== existing.processStartTime) {
-        // PID 已被无关进程复用：严禁 kill，仅移开陈旧锁
+        // PID 被无关进程复用：严禁 kill，仅移开陈旧锁
         await rename(lockPath, `${lockPath}.stale-${Date.now()}`).catch(() => undefined);
         continue;
       }
@@ -297,198 +296,3 @@ export async function acquireRunnerLock(lockPath: string) {
   throw new Error('Failed to acquire runner.lock');
 }
 ```
-
----
-
-## 三、动态能力协商与三级会话身份
-
-### 1. `capabilities.get` 门控
-
-实验特性关闭时服务端不注册对应路由。客户端握手先拉能力表，遇到 `-32601 METHOD_NOT_FOUND` 自动降级：
-
-```ts
-// packages/runtime-shared/src/client.ts
-import { isRpcErrorWithCode, RpcErrorCode } from './protocol';
-
-export interface KernelCapabilities { protocolVersion: number; methods: string[]; features: string[] }
-
-export class CapabilityAwareClient {
-  private caps: KernelCapabilities | null = null;
-  private features = new Set<string>();
-
-  constructor(private readonly rpc: { call<T>(m: string, p?: unknown, s?: AbortSignal): Promise<T> }) {}
-
-  async connect(signal?: AbortSignal): Promise<KernelCapabilities> {
-    this.caps = await this.rpc.call<KernelCapabilities>('capabilities.get', {}, signal);
-    const wanted = ['notes.summary.delta'].filter((f) => this.caps!.features.includes(f));
-    await this.rpc.call('handshake.hello', { clientFeatures: wanted }, signal);
-    this.features = new Set(wanted);
-    return this.caps;
-  }
-
-  supportsFeature(f: string): boolean { return this.features.has(f); }
-
-  async callOptional<T>(method: string, params: unknown, fallback: T, signal?: AbortSignal): Promise<T> {
-    if (this.caps && !this.caps.methods.includes(method)) return fallback;
-    try {
-      return await this.rpc.call<T>(method, params, signal);
-    } catch (err) {
-      if (isRpcErrorWithCode(err, RpcErrorCode.METHOD_NOT_FOUND)) { this.caps = null; return fallback; }
-      throw err;
-    }
-  }
-}
-```
-
-### 2. 三级会话身份与精确取消
-
-同一个工作区下可以同时打开多篇笔记对话。发消息、取消、加锁必须绑定到具体的 `conversationKey`：
-
-![三级会话身份模型：workspaceKey、conversationKey 与 engineSessionId](/figures/runtime/session-identities.svg)
-
-- **`workspaceKey`**：目录与权限边界，禁止用于取消单次执行。
-- **`conversationKey`**：具体对话实例，格式 `${workspaceKey}:conversation:${uuid}`，是 Turn 调度与取消的唯一键。
-- **`engineSessionId`**：底层引擎会话指针，首轮执行成功后惰性绑定。
-
-### 3. 可选增强降级与 `TurnDispatcher`
-
-记忆检索、语义推荐属于可选增强，超时自动降级，绝不阻塞基础执行或取消：
-
-```ts
-// packages/runtime-kernel/src/core/optional-enhancement.ts
-export async function withOptionalEnhancement<T>(
-  task: (signal: AbortSignal) => Promise<T>,
-  opts: { timeoutMs: number; fallback: T; signal: AbortSignal },
-): Promise<T> {
-  const ac = new AbortController();
-  const onAbort = (): void => ac.abort(opts.signal.reason);
-  opts.signal.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(() => ac.abort(new Error('timeout')), opts.timeoutMs);
-  try {
-    return await task(ac.signal);
-  } catch (err) {
-    if (opts.signal.aborted) throw opts.signal.reason;
-    return opts.fallback;
-  } finally {
-    clearTimeout(timer);
-    opts.signal.removeEventListener('abort', onAbort);
-  }
-}
-```
-
-```ts
-// packages/runtime-kernel/src/core/turn-dispatcher.ts
-import { randomUUID } from 'node:crypto';
-import { RpcError, RpcErrorCode } from '@runtime-shared/protocol';
-import { withOptionalEnhancement } from './optional-enhancement';
-
-export interface EnginePort {
-  runTurn(
-    input: { workspaceKey: string; engineSessionId: string | null; prompt: string; hints: string[] },
-    signal: AbortSignal,
-    onDelta: (partId: string, text: string) => void,
-  ): Promise<{ engineSessionId: string }>;
-}
-
-export class TurnDispatcher {
-  private readonly inFlight = new Map<string, AbortController>();
-
-  constructor(private readonly deps: {
-    getMeta: (key: string) => Promise<{ workspaceKey: string; engineSessionId: string | null }>;
-    bindEngine: (key: string, id: string) => Promise<void>;
-    retrieveHints: (ws: string, s: AbortSignal) => Promise<string[]>;
-    engine: EnginePort;
-    emit: (frame: object) => void;
-  }) {}
-
-  async send(input: { conversationKey: string; text: string }, connSignal: AbortSignal) {
-    const key = input.conversationKey;
-    if (this.inFlight.has(key)) throw new RpcError(RpcErrorCode.SERVER_BUSY, `${key} is busy`);
-    const meta = await this.deps.getMeta(key); // 核心依赖：权限与元数据失败直接抛错
-
-    const ac = new AbortController();
-    connSignal.addEventListener('abort', () => ac.abort(connSignal.reason), { once: true });
-    this.inFlight.set(key, ac);
-    const turnId = `turn-${randomUUID()}`;
-
-    void this.run(turnId, key, meta, input.text, ac.signal).finally(() => this.inFlight.delete(key));
-    return { turnId, accepted: true };
-  }
-
-  cancel(conversationKey: string): boolean {
-    const ac = this.inFlight.get(conversationKey);
-    if (!ac) return false;
-    ac.abort(new DOMException('Cancelled', 'AbortError'));
-    return true;
-  }
-
-  private async run(
-    turnId: string, key: string,
-    meta: { workspaceKey: string; engineSessionId: string | null },
-    text: string, signal: AbortSignal,
-  ): Promise<void> {
-    let full = '';
-    try {
-      const hints = await withOptionalEnhancement((s) => this.deps.retrieveHints(meta.workspaceKey, s), {
-        timeoutMs: 300, fallback: [], signal,
-      });
-      const res = await this.deps.engine.runTurn(
-        { workspaceKey: meta.workspaceKey, engineSessionId: meta.engineSessionId, prompt: text, hints },
-        signal,
-        (partId, chunk) => {
-          full += chunk;
-          this.deps.emit({ method: 'notes.summary.delta', params: { conversationKey: key, turnId, partId, text: chunk, cumulativeLength: full.length } });
-        },
-      );
-      if (!meta.engineSessionId) await this.deps.bindEngine(key, res.engineSessionId);
-      this.deps.emit({ method: 'notes.summary.complete', params: { conversationKey: key, turnId } });
-    } catch (err) {
-      this.deps.emit({
-        method: signal.aborted ? 'notes.summary.cancelled' : 'notes.summary.error',
-        params: { conversationKey: key, turnId },
-      });
-    }
-  }
-}
-```
-
-实测同一工作区下两个并发对话，取消 `#1` 不影响 `#2`：
-
-```ts
-const frames: any[] = [];
-const dispatcher = new TurnDispatcher({
-  getMeta: async () => ({ workspaceKey: 'ws:notes', engineSessionId: null }),
-  bindEngine: async () => undefined,
-  retrieveHints: async () => ['hint'],
-  engine: {
-    async runTurn({ prompt }, signal, onDelta) {
-      for (const ch of ['A', 'B', 'C']) {
-        await new Promise((r, j) => {
-          const t = setTimeout(r, 15);
-          signal.addEventListener('abort', () => { clearTimeout(t); j(signal.reason); }, { once: true });
-        });
-        onDelta('p1', `${prompt}:${ch} `);
-      }
-      return { engineSessionId: 'eng-1' };
-    },
-  },
-  emit: (f: any) => frames.push(`${f.params.conversationKey.slice(-1)}:${f.method.split('.').pop()}`),
-});
-
-const conn = new AbortController();
-await dispatcher.send({ conversationKey: 'ws:notes:conversation:1', text: 'one' }, conn.signal);
-await dispatcher.send({ conversationKey: 'ws:notes:conversation:2', text: 'two' }, conn.signal);
-await new Promise((r) => setTimeout(r, 20));
-console.log('cancel #1 ->', dispatcher.cancel('ws:notes:conversation:1'));
-await new Promise((r) => setTimeout(r, 60));
-console.log(frames);
-```
-
-输出：
-
-```text
-cancel #1 -> true
-[ '1:delta', '2:delta', '1:cancelled', '2:delta', '2:delta', '2:complete' ]
-```
-
-`conversation:1` 只吐出一帧就收到 `cancelled`，`conversation:2` 完整吐出三帧并以 `complete` 收尾。

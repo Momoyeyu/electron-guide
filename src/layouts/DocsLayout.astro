@@ -65,21 +65,14 @@ const docUrl = (id: string) => withBase(`/docs/${id}/`);
                         <a
                           href={href}
                           class:list={[
-                            'relative block px-3 py-1.5 rounded-lg text-[13px] leading-snug transition-colors',
+                            'relative block whitespace-nowrap px-3 py-1.5 rounded-lg text-[13px] leading-snug transition-colors',
                             active
                               ? 'bg-gray-100 dark:bg-white/[0.07] text-gray-900 dark:text-white font-medium'
                               : 'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-50 dark:hover:bg-white/[0.03]',
                           ]}
                         >
                           {active && <span class="absolute -left-[9px] top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#007aff]"></span>}
-                          <span class="flex items-center gap-1.5">
-                            <span>{doc.data.title}</span>
-                            {doc.data.badge && (
-                              <span class="text-[10px] px-1 py-px rounded bg-[#007aff]/10 text-[#007aff] dark:text-[#409cff] shrink-0">
-                                {doc.data.badge}
-                              </span>
-                            )}
-                          </span>
+                          <span class="block whitespace-nowrap truncate">{doc.data.title}</span>
                         </a>
                       </li>
                     );
@@ -94,31 +87,17 @@ const docUrl = (id: string) => withBase(`/docs/${id}/`);
       <!-- Main Article -->
       <article class="min-w-0 py-10 lg:py-12 max-w-3xl">
         <div class="flex flex-wrap items-center gap-3 text-xs text-gray-500 dark:text-gray-400 mb-4">
-          <span class="px-2.5 py-1 rounded-md bg-gray-100 dark:bg-white/[0.06] text-gray-700 dark:text-gray-300 font-medium">
-            {currentModule.title}
-          </span>
+          <span class="font-medium text-gray-700 dark:text-gray-300">{currentModule.title}</span>
           {updated && <span>更新于 {updated}</span>}
-          <span class="ml-auto px-2 py-0.5 rounded-full border border-gray-200 dark:border-white/10 text-[11px]">
-            {currentModule.level}
-          </span>
+          <span class="ml-auto text-[11px] text-gray-400">{currentModule.level}</span>
         </div>
 
-        <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-gray-900 dark:text-white mb-4 leading-tight">
+        <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-gray-900 dark:text-white mb-3 leading-tight">
           {title}
         </h1>
-        <p class="text-lg text-gray-600 dark:text-gray-400 leading-relaxed mb-5">
+        <p class="text-base text-gray-500 dark:text-gray-400 leading-relaxed mb-8 pb-6 border-b border-gray-200 dark:border-white/[0.08]">
           {description}
         </p>
-
-        {tags.length > 0 && (
-          <div class="flex flex-wrap gap-2 pb-6 mb-8 border-b border-gray-200 dark:border-white/[0.08]">
-            {tags.map((tag) => (
-              <span class="px-2.5 py-1 rounded-lg border border-gray-200 dark:border-white/10 text-xs text-gray-500 dark:text-gray-400">
-                {tag}
-              </span>
-            ))}
-          </div>
-        )}
 
         <div class="doc-prose">
           <slot />

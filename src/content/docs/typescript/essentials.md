@@ -1,149 +1,109 @@
 ---
-title: 静态类型核心：结构化类型、联合与收窄
-description: 用可辨识联合与 assertNever 给 NoteDesk 同步状态建穷尽检查，用 as const 与类型守卫安全收窄跨进程 unknown 数据。
+title: 类型与收窄
+description: 结构化类型、字面量推导、可辨识联合与运行时类型守卫。
 module: typescript
 order: 2
-tags: [结构化类型, 可辨识联合, assertNever, unknown, 类型守卫]
+tags: [结构化类型, 可辨识联合, assertNever, unknown]
 ---
 
-NoteDesk 的笔记状态有多种形态：空闲、保存中、已保存、保存失败。如果用一堆可选字段 `{ saving?: boolean; error?: string }`，很容易出现 `saving: true` 同时带 `error` 的非法组合。TypeScript 的**可辨识联合（Discriminated Union）**能在编译期彻底消灭这类状态。
+用一堆可选字段 `{ loading?: boolean; error?: string }` 表达异步状态，很容易出现 `loading: true` 同时带 `error` 的非法组合。可辨识联合能在编译期彻底消灭这类状态。
 
-## 一、结构化类型与特殊类型
+## 结构化类型
 
-TypeScript 看的是对象结构，不看类名。只要属性形状匹配，就可以赋值：
+TypeScript 只看对象结构，不看类名：
 
 ```ts
-export interface NoteMeta {
+export interface TaskMeta {
   readonly id: string;
   title: string;
   updatedAt: number;
 }
 
-const meta: NoteMeta = { id: 'n-1', title: 'Inbox', updatedAt: 100 };
-const printable: { title: string } = meta; // 结构兼容，直接通过
+const task: TaskMeta = { id: 't-1', title: 'Index', updatedAt: 100 };
+const summary: { title: string } = task;
 ```
 
-跨进程边界优先使用四个特殊类型：
+跨进程边界的四个特殊类型：`unknown` 用于待校验的外部输入，`void` 表示无返回值，`never` 用于穷尽检查，`any` 在业务代码中禁用。
 
-| 类型 | 语义 | 典型位置 |
-|---|---|---|
-| `unknown` | 任意值可赋入，读取前必须收窄 | IPC 入参、`JSON.parse` 结果、`catch (err: unknown)` |
-| `void` | 无返回值 | 单向通知回调 |
-| `never` | 不可能存在的值 | `assertNever` 穷尽检查 |
-| `any` | 关闭全部静态检查 | 业务代码禁止使用 |
+## 字面量常量推导
 
----
-
-## 二、`as const`：一份常量同时驱动类型与运行期校验
-
-不要手写两遍枚举字符串。用 `as const` 把数组锁成字面量元组，再反推联合类型：
+用 `as const` 从同一份常量同时生成运行期集合与编译期联合类型：
 
 ```ts
-export const NOTE_SORTS = ['updated-desc', 'created-desc', 'title-asc'] as const;
-export type NoteSort = (typeof NOTE_SORTS)[number];
-// 等价于 'updated-desc' | 'created-desc' | 'title-asc'
+export const SORT_ORDERS = ['updated-desc', 'created-desc', 'name-asc'] as const;
+export type SortOrder = (typeof SORT_ORDERS)[number];
 
-export function isNoteSort(v: unknown): v is NoteSort {
-  return typeof v === 'string' && (NOTE_SORTS as readonly string[]).includes(v);
+export function isSortOrder(v: unknown): v is SortOrder {
+  return typeof v === 'string' && (SORT_ORDERS as readonly string[]).includes(v);
 }
 
-console.log(isNoteSort('title-asc')); // 输出：true
-console.log(isNoteSort('random'));    // 输出：false
+console.log(isSortOrder('name-asc')); // true
+console.log(isSortOrder('random'));   // false
 ```
 
----
+## 可辨识联合穷尽检查
 
-## 三、可辨识联合与 `assertNever` 穷尽检查
-
-给每个分支放一个公共的字面量字段 `status`，编译器就能在 `switch` 中自动收窄：
+给每个分支放一个公共字面量字段 `status`，`switch` 即可自动收窄：
 
 ```ts
-export type SaveState =
+export type SyncState =
   | { status: 'idle' }
-  | { status: 'saving'; bytes: number }
-  | { status: 'saved'; filePath: string; savedAt: string }
+  | { status: 'running'; percent: number }
+  | { status: 'done'; durationMs: number }
   | { status: 'failed'; code: string; message: string };
 
 export function assertNever(x: never): never {
   throw new Error(`Unhandled state: ${JSON.stringify(x)}`);
 }
 
-export function describeSaveState(state: SaveState): string {
+export function formatState(state: SyncState): string {
   switch (state.status) {
-    case 'idle':
-      return '等待编辑';
-    case 'saving':
-      return `正在写入 ${state.bytes} 字节`;
-    case 'saved':
-      return `已保存到 ${state.filePath}（${state.savedAt}）`;
-    case 'failed':
-      return `[${state.code}] ${state.message}`;
-    default:
-      return assertNever(state);
+    case 'idle': return 'Idle';
+    case 'running': return `Running ${state.percent}%`;
+    case 'done': return `Done in ${state.durationMs}ms`;
+    case 'failed': return `[${state.code}] ${state.message}`;
+    default: return assertNever(state);
   }
 }
 
-console.log(describeSaveState({ status: 'saving', bytes: 76 }));
-// 输出：正在写入 76 字节
+console.log(formatState({ status: 'running', percent: 40 }));
+// 输出：Running 40%
 ```
 
-**为什么这段 `default` 极其关键？** 假设下个迭代新增了取消分支：
-
-```ts
-type SaveStateV2 = SaveState | { status: 'cancelled'; reason: string };
-```
-
-把 `describeSaveState` 的参数换成 `SaveStateV2`，`tsc` 立刻在 `default` 行报错：
+后续新增 `{ status: 'cancelled'; reason: string }` 分支时，`default` 行立即触发编译报错：
 
 ```text
 error TS2345: Argument of type '{ status: "cancelled"; reason: string; }' is not assignable to parameter of type 'never'.
 ```
 
-协议加分支时，所有漏改的状态机都会在编译期集中暴露。
+## 运行时类型守卫
 
----
-
-## 四、`unknown` 收窄与自定义类型守卫
-
-主进程从 IPC 或磁盘读到的数据先标为 `unknown`，经过守卫函数再使用：
+外部输入先标为 `unknown`，经守卫收窄后再读取属性：
 
 ```ts
-export interface NoteDto {
-  id: string;
-  content: string;
-}
+export interface UserDto { id: string; name: string }
 
-export function isNoteDto(v: unknown): v is NoteDto {
+export function isUserDto(v: unknown): v is UserDto {
   return (
-    typeof v === 'object' &&
-    v !== null &&
+    typeof v === 'object' && v !== null &&
     'id' in v && typeof v.id === 'string' &&
-    'content' in v && typeof v.content === 'string'
+    'name' in v && typeof v.name === 'string'
   );
 }
 
-for (const raw of [{ id: 'n1', content: 'hello' }, { id: 'n2' }, null]) {
-  console.log(isNoteDto(raw) ? `valid: ${raw.id}` : 'invalid');
+for (const raw of [{ id: 'u1', name: 'Ada' }, { id: 'u2' }, null]) {
+  console.log(isUserDto(raw) ? `valid: ${raw.name}` : 'invalid');
 }
 ```
 
 输出：
 
 ```text
-valid: n1
+valid: Ada
 invalid
 invalid
 ```
 
-注意 `typeof null === 'object'`，所以对象守卫必须先写 `v !== null`。字段较多时，改用 Zod Schema 一次完成校验与类型推导。
+`typeof null === 'object'`，对象守卫必须先排除 `null`。复杂嵌套结构直接用 Zod Schema 完成校验与类型推导。
 
-常用内置工具类型速查：
-
-```ts
-interface Settings { theme: 'light' | 'dark'; fontSize: number; autosave: boolean }
-type Patch = Partial<Settings>;                  // 全部可选，适合增量更新
-type Frozen = Readonly<Settings>;                // 全部只读
-type ThemeOnly = Pick<Settings, 'theme'>;        // 挑选子集
-type Key = keyof Settings;                       // 'theme' | 'fontSize' | 'autosave'
-type Dict = Record<string, NoteDto>;             // 以 id 为键的索引表
-```
+常用工具类型：`Partial<T>` 全可选、`Readonly<T>` 全只读、`Pick<T, K>` 挑选子集、`Omit<T, K>` 排除字段、`Record<K, V>` 字典。
