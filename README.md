@@ -1,6 +1,6 @@
 # Electron Guide
 
-面向生产环境的工业级 Electron 桌面应用实战教程。从极简空壳与生命周期起步，全站自包含提供可直接复制运行的 TypeScript、Vue 3、Rust、YAML 与 MJS 工程模板，逐篇拆解三进程隔离、类型安全 IPC、流式 UI、本地运行时内核、二进制加固与跨平台交付的完整工程闭环。
+面向生产环境的工业级 Electron 桌面应用实战教程。从最小 Demo 与生命周期起步，全站自包含提供可直接复制运行的 TypeScript、Vue 3、Rust、YAML 与 MJS 工程模板，逐篇拆解三进程隔离、类型安全 IPC、流式 UI、本地运行时内核、二进制加固与跨平台交付的完整工程闭环。
 
 **在线阅读**：<https://momoyeyu.github.io/electron-guide/>
 **仓库地址**：<https://github.com/Momoyeyu/electron-guide>
