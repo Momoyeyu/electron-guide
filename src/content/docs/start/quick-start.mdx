@@ -22,12 +22,10 @@ pnpm init
 pnpm add -D electron electron-vite vite typescript @types/node
 ```
 
-`package.json` 的 `"main"` 指向编译后的主进程入口：
+打开生成的 `package.json`，保留 `pnpm add` 写入的 `devDependencies` 等字段，只新增或替换以下三项：
 
 ```json
 {
-  "name": "electron-demo",
-  "version": "0.1.0",
   "private": true,
   "main": "./out/main/index.js",
   "scripts": {
@@ -37,6 +35,9 @@ pnpm add -D electron electron-vite vite typescript @types/node
   }
 }
 ```
+
+- **为什么改 `main`**：Electron 启动时读取 `package.json` 的 `"main"` 来加载主进程入口。`pnpm init` 默认的 `"index.js"` 只是纯 JS 占位；这里源码 `src/main/index.ts` 会由 `electron-vite` 编译为 `out/main/index.js`，开发与打包进 `app.asar` 后都按这个相对路径加载。
+- **不要加 `"type": "module"`**：保持默认的 CommonJS 产物，下文才能直接使用 `__dirname` 定位 Preload 与页面文件。
 
 新建 `electron.vite.config.ts`，让 `electron-vite` 分别编译三端：
 
